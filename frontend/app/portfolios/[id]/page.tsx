@@ -62,7 +62,30 @@ export default function PortfolioPage() {
       {d.can_edit && book === "real" && <TargetsEditor d={d} id={id} onSaved={load} />}
       {d.can_edit && book === "real" && <RecordForms id={id} onSaved={load} />}
       {staff && <Trades id={id} key={d.total_value + d.target_version} />}
+      {book === "real" && <Reports id={id} />}
     </>
+  );
+}
+
+function Reports({ id }: { id: string }) {
+  const now = new Date();
+  const thisFy = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  const [fy, setFy] = useState(String(thisFy));
+  const base = `/api/portfolios/${id}/reports`;
+  return (
+    <div className="panel">
+      <h2>Reports <span className="muted small">(CSV)</span></h2>
+      <div className="row" style={{ alignItems: "center" }}>
+        <a href={`${base}/holdings.csv`}>Holdings &amp; weights</a>
+        <a href={`${base}/trades.csv`}>Trades</a>
+        <span>·</span>
+        <a href={`${base}/capital-gains.csv?fy=${fy}`}>Capital gains (FIFO)</a>
+        <select value={fy} onChange={(e) => setFy(e.target.value)} style={{ width: 150 }}>
+          {[0, 1, 2, 3].map((k) => <option key={k} value={thisFy - k}>FY {thisFy - k}–{String(thisFy - k + 1).slice(2)}</option>)}
+        </select>
+      </div>
+      <p className="muted small">Capital gains use FIFO lots and an indicative long/short split (held over 365 days). Have a chartered accountant confirm before filing.</p>
+    </div>
   );
 }
 

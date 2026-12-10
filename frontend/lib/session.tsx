@@ -43,6 +43,8 @@ export function Shell({ children }: { children: ReactNode }) {
           <Link href="/" className={path === "/" ? "on" : ""}>Overview</Link>
           <Link href="/proposals" className={path.startsWith("/proposals") ? "on" : ""}>Proposals</Link>
           {me.role !== "client" && <Link href="/orders" className={path === "/orders" ? "on" : ""}>Orders</Link>}
+          {(me.role === "fund_manager" || me.role === "analyst") && <Link href="/rules" className={path === "/rules" ? "on" : ""}>Rules</Link>}
+          {me.role !== "client" && <Link href="/operations" className={path === "/operations" ? "on" : ""}>Operations</Link>}
           {me.role === "admin" && <Link href="/admin" className={path === "/admin" ? "on" : ""}>Admin</Link>}
         </nav>
         <span className="who">
