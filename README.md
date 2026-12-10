@@ -1,10 +1,11 @@
 # Fund Manager Portfolio Platform
 
-Read-only, recommendation-first portfolio platform for an Indian investment manager, on Zerodha
-Kite Connect. Built from the PRD & Architecture spec of 23 Nov 2026.
+Recommendation-first portfolio platform for an Indian investment manager, on Zerodha Kite Connect.
+Built from the PRD & Architecture spec of 23 Nov 2026.
 
-**No live orders.** There is no order endpoint anywhere in the code. Every simulator returns a
-preview; nothing is saved or sent to a broker.
+**No live orders.** Simulators and rules produce *proposals*. An approved proposal can only become
+**paper** orders: the `orders` table has a database CHECK (`mode = 'paper'`) and there is no code
+path to Kite's order endpoints. Going live needs a separate, reviewed change (PRD M13).
 
 ## Run it
 
@@ -27,38 +28,84 @@ npm run dev
 ```
 
 Open http://localhost:3010 and sign in as `fm@example.test` with the printed password. The first
-sign-in shows a key to add to an authenticator app (TOTP is required for every user), then asks
-you to set your own password.
+sign-in shows a key for an authenticator app (TOTP is required for every user), then asks you to
+set your own password. Seeded users: `admin`, `fm`, `fm2` (a second fund manager, so one can
+approve the other's proposals), `analyst`, `client`, all `@example.test`.
 
-Tests: `cd backend && .venv/bin/python -m pytest` (39 tests).
+Background jobs (IST schedule: token check 08:45, sync 09:20 then every 15 min while the market
+is open and 16:30, paper matching every minute, rules 15:35, closing valuations 15:45, price
+history 18:00):
+
+```bash
+cd backend
+.venv/bin/python -m app.jobs run          # scheduler loop
+.venv/bin/python -m app.jobs once sync    # one job now: token_check|sync|paper|rules|valuations|candles
+```
+
+Paper orders only fill during market hours (09:15–15:30 IST, weekdays). For a demo outside those
+hours set `FMP_PAPER_IGNORE_MARKET_HOURS=true`; never set it in production.
+
+### PostgreSQL
+
+SQLite creates its tables automatically. Any other database is migrated with Alembic:
+
+```bash
+cd backend
+export FMP_DATABASE_URL=postgresql+psycopg://user:pass@host/fmp
+.venv/bin/alembic upgrade head
+.venv/bin/python -m app.seed      # optional demo data
+```
+
+After changing `app/models.py`: `alembic revision --autogenerate -m "..."`, read the generated
+file, then `alembic upgrade head`. `alembic check` fails if models and migrations disagree.
+
+### Tests
+
+```bash
+cd backend && .venv/bin/python -m pytest          # 89 tests, SQLite
+FMP_TEST_DATABASE_URL=postgresql+psycopg://...@host/fmp_test .venv/bin/python -m pytest
+```
+
+The second form runs the suite on an **empty, throwaway** PostgreSQL database (every test drops
+all tables). Both pass on PostgreSQL 16.
 
 ## What's built (PRD milestones)
 
 | PRD | Status |
 | --- | --- |
-| M1 Auth, roles, audit, admin | Done: email + password + TOTP (enrolled at first sign-in), lockout after 5 failures, 30-min idle / 12-h sessions, 4 roles with per-portfolio access, hash-chained audit log with a verify check, admin screens for users, access and portfolios |
-| M2 Kite login and token store | Done, not yet tried against a real Kite app: login URL with anti-forgery state, `/session/token` exchange, token encrypted with Fernet, expiry at 06:00 IST, status card with "Log in to Zerodha" |
-| M3 Sync | Partly: Kite `ltp` and `holdings` in the adapter; no scheduled sync job or holdings snapshot yet |
-| M4 Ledger | Done: lots, FIFO and average cost side by side, never short, charges switch, cash from deposits and trades. Corporate actions not yet |
-| M5 Dashboard | Done: firm overview, portfolio detail, allocation vs target with band flags, lot drill-down, versioned target editor, manual trade and cash entry |
-| M7 Simulators | Rebalance (threshold) and profit booking P1–P4. Withdrawal, averaging down, partial sell and position sizing not yet |
-| M6, M8–M12 | Not started (live ticks, rules and Fibonacci, proposals and approvals, paper OMS, reconciliation, reports) |
+| M1 Auth, roles, audit, admin | Done: password + mandatory TOTP, lockout, 30-min idle / 12-h sessions, 4 roles with per-portfolio access, hash-chained audit log with verify |
+| M2 Kite login and token store | Done, **not yet tried against a real Kite app**: login with anti-forgery state, `/session/token`, token encrypted (Fernet), expiry 06:00 IST |
+| M3 Sync | Done: imports today's Kite trades (deduplicated; skips exact matches of hand-entered trades), snapshots holdings incl. T1 |
+| M4 Ledger | Done: FIFO lots and average cost side by side, charges switch, splits and bonuses as corporate actions |
+| M5 Dashboard | Done: overview, portfolio detail, allocation vs target with bands, lots, versioned targets, manual trades and cash |
+| M6 Live ticks | Not built: prices are polled LTP (`/quote/ltp`, max 1 request/s), not WebSocket |
+| M7 Simulators | Done: rebalance, profit booking P1–P4, withdrawal, averaging down, partial sell, position size; FIFO tax view per sell |
+| M8 Rules & Fibonacci | Done: gain, drawdown, band and Fibonacci rules (manual swing); cooldown in sessions; gain/fib need a back-test signed off for the current version before enabling |
+| M9 Proposals & approval | Done: draft → submitted → (reviewed) → approved (+ client consent if required); approver ≠ maker; expire at the 15:30 close; open recon breaks block new proposals |
+| M10 Paper OMS | Done: all-or-nothing pre-trade checks (kill switch, hours, price drift ±2%, caps, cash floor, concentration, quantity), idempotent sends, LIMIT/CNC, match engine, kill switch; paper fills kept out of the real ledger ("paper book" view) |
+| M11 Reconciliation | Done for quantity and average price (₹0.05 tolerance). Cash not reconciled yet (needs `/user/margins`) |
+| M12 Reports & alerts | Done: CSV holdings, trades and FIFO capital gains by financial year; in-app alerts. Email/WhatsApp alerts not built |
+| M13 Live orders | Deliberately not built |
 
 ## Decisions and deviations
 
 - **Cash floor is enforced in rebalancing.** The PRD's §3.3 example buys 33 B and leaves cash at
-  4.11%, under its own 5% floor. This build cuts the buy to 26 shares and says so in the preview.
-  With a 0% floor it reproduces the PRD's 7 / 33 exactly (tested).
-- **Simulators refuse to run without live prices** for every held or targeted stock, instead of
-  valuing at cost and proposing trades from wrong weights.
-- **Mock prices** are the PRD's sample LTPs (STOCKA 1,320, STOCKB 450, STOCKC 2,160), so the demo
-  reproduces the PRD's numbers. Set `FMP_BROKER=kite` to use Kite.
+  4.11%, under its own 5% floor. This build buys 26 and says so. With a 0% floor it reproduces
+  the PRD's 7 / 33 exactly (tested).
+- **Withdrawal example:** STOCKC is also overweight in the PRD sample, so step 2 sells A12 and
+  C4 (the PRD lists only A).
+- **Simulators refuse to run without a price** for every held or targeted stock.
+- **Average price is reconciled without charges**, because Kite's `average_price` excludes them.
+- **Back-tests in mock mode use generated sample prices**, labelled "sample" everywhere; signing
+  one off asks for a reason. Use real history (`FMP_BROKER=kite`) before relying on a rule.
+- **Capital gains** are FIFO with an indicative long/short split (held > 365 days); a chartered
+  accountant must confirm. Bonus shares are dated the ex-date.
 - Money is `Decimal` / `NUMERIC(20,4)` end to end; the API sends amounts as strings.
-- SQLite with `create_all` for development. PostgreSQL works through `FMP_DATABASE_URL`, but
-  migrations (Alembic) aren't set up yet.
+- **Exchange holidays aren't modelled**: weekends only. Load the NSE holiday list yearly.
 
 ## Still assumed, pending the client (PRD §14)
 
 Cash counts in weights; charges go into cost; one client = one Zerodha account = one portfolio;
-one Kite Connect app (`FMP_KITE_API_KEY`) serves all accounts, which Zerodha has not yet confirmed;
-`collateral_quantity` is part of `quantity` when computing free quantity.
+one Kite Connect app serves all accounts (not confirmed by Zerodha); `collateral_quantity` is part
+of `quantity` when computing free quantity; the 2% price-drift band, ₹5,00,000 per-order and
+₹10,00,000 daily caps are placeholders (`FMP_LIMIT_BAND_PCT`, `FMP_PER_ORDER_CAP`, `FMP_DAILY_CAP`).
