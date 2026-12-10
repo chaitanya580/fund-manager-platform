@@ -1,0 +1,13 @@
+# Netlify hosts the Next.js frontend only. The Python API (backend/) must run elsewhere;
+# set FMP_API_URL in Netlify (Site configuration → Environment variables) to its address,
+# e.g. https://fmp-api.onrender.com — the frontend forwards /api/* there.
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
