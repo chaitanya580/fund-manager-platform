@@ -1,3 +1,4 @@
+import os
 import time
 
 import pytest
@@ -10,12 +11,17 @@ from app.security import totp_at
 from app.seed import seed
 
 PW = "a-long-test-password"
+# Set FMP_TEST_DATABASE_URL to an EMPTY PostgreSQL database to run the suite there; every test
+# drops and recreates all tables in it.
+TEST_DB = os.environ.get("FMP_TEST_DATABASE_URL")
 
 
 @pytest.fixture
 def db_factory(tmp_path):
     _secrets.clear()
-    engine = make_engine(f"sqlite:///{tmp_path / 't.db'}")
+    engine = make_engine(TEST_DB or f"sqlite:///{tmp_path / 't.db'}")
+    if TEST_DB:
+        Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     with factory() as db:

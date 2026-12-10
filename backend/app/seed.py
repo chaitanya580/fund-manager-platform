@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit
-from app.db import Base, SessionLocal, engine
+from app.db import SessionLocal, prepare_dev_schema
 from app.models import (BrokerAccount, CashMovement, Client, Portfolio, TargetAllocation, Trade,
                         User, UserPortfolio)
 from app.security import hash_password
@@ -94,7 +94,7 @@ def seed(db: Session, passwords: dict[str, str] | None = None) -> dict[str, str]
 
 
 if __name__ == "__main__":
-    Base.metadata.create_all(engine)
+    prepare_dev_schema()
     with SessionLocal() as db:
         creds = seed(db)
     print("Seeded. Temporary passwords (shown once; change at first login):")

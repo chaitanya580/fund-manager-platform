@@ -32,3 +32,12 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def prepare_dev_schema() -> None:
+    """SQLite (development): create missing tables directly. Any other database must be migrated
+    with `alembic upgrade head`; we never create or alter a production schema implicitly."""
+    if engine.url.get_backend_name() == "sqlite":
+        import app.models  # noqa: F401
+
+        Base.metadata.create_all(engine)

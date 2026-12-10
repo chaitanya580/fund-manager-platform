@@ -20,7 +20,7 @@ from sqlalchemy import select
 from app import audit, candles, oms, rules, sync
 from app.clock import is_trading_day, market_open, to_ist, to_utc_naive
 from app.config import get_settings
-from app.db import Base, SessionLocal, engine
+from app.db import SessionLocal, prepare_dev_schema
 from app.models import Alert, BrokerAccount, Portfolio, PortfolioValuation, utcnow
 from app.services import broker_for, live_broker_session, load_state
 
@@ -149,7 +149,7 @@ def loop() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    Base.metadata.create_all(engine)
+    prepare_dev_schema()
     if len(sys.argv) >= 3 and sys.argv[1] == "once":
         print(run_job(sys.argv[2]))
     elif len(sys.argv) == 2 and sys.argv[1] == "run":

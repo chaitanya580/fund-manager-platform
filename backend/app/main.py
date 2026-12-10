@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import admin, auth, broker, ops, orders, portfolios, proposals, rules
 from app.config import get_settings
-from app.db import Base, engine
+from app.db import prepare_dev_schema
 
 
 def create_app() -> FastAPI:
@@ -21,5 +21,5 @@ def create_app() -> FastAPI:
     return app
 
 
-Base.metadata.create_all(engine)  # development; use migrations for PostgreSQL
+prepare_dev_schema()  # SQLite only; PostgreSQL uses `alembic upgrade head`
 app = create_app()
