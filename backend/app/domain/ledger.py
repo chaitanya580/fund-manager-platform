@@ -190,3 +190,33 @@ class Ledger:
     def positions(self, include_closed: bool = False) -> list[Position]:
         out = [self.position(s) for s in sorted(self._avg)]
         return out if include_closed else [p for p in out if p.qty]
+
+
+@dataclass(frozen=True)
+class FifoWhatIf:
+    realised: Decimal
+    long_term_qty: int
+    short_term_qty: int
+    turns_long_soon_qty: int  # short-term shares that turn long-term within `soon_days`
+
+
+def fifo_what_if(ledger: Ledger, symbol: str, qty: int, price: Decimal, on: date,
+                 soon_days: int = 30) -> FifoWhatIf:
+    """What selling `qty` today would realise under FIFO, and its tax split. Read-only."""
+    realised = ZERO
+    lt = st = soon = 0
+    left = qty
+    for lot in ledger.open_lots(symbol):
+        if left == 0:
+            break
+        take = min(lot.open_qty, left)
+        realised += (price - lot.cost_per_share) * take
+        days = (on - lot.opened_at).days
+        if days > LONG_TERM_MIN_DAYS:
+            lt += take
+        else:
+            st += take
+            if days + soon_days > LONG_TERM_MIN_DAYS:
+                soon += take
+        left -= take
+    return FifoWhatIf(realised, lt, st, soon)

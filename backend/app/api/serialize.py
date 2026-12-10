@@ -47,11 +47,21 @@ def summary_out(st: PortfolioState) -> dict:
     }
 
 
-def preview_out(p: Preview) -> dict:
+def _fifo(w) -> dict | None:
+    if w is None:
+        return None
+    return {"realised": s(w.realised), "long_term_qty": w.long_term_qty,
+            "short_term_qty": w.short_term_qty, "turns_long_soon_qty": w.turns_long_soon_qty}
+
+
+def preview_out(p: Preview, fifo: dict | None = None) -> dict:
+    fifo = fifo or {}
     return {
         "lines": [{"symbol": ln.symbol, "side": ln.side, "qty": ln.qty, "price": s(ln.price),
                    "value": s(ln.value), "expected_realised": s(ln.expected_realised),
-                   "reason": ln.reason} for ln in p.lines],
+                   "reason": ln.reason,
+                   "fifo": _fifo(fifo.get(ln.symbol)) if ln.side == "SELL" else None}
+                  for ln in p.lines],
         "cash_before": s(p.cash_before), "cash_after": s(p.cash_after),
         "cash_raised": s(p.cash_raised), "realised": s(p.realised),
         "total_value": s(p.total_value),

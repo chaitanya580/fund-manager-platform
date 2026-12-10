@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 ZERO = Decimal("0")
 HUNDRED = Decimal("100")
@@ -30,3 +30,8 @@ def floor_int(value: Decimal) -> int:
 
 def pct(part: Decimal, whole: Decimal) -> Decimal:
     return ZERO if whole == ZERO else part / whole * HUNDRED
+
+
+def ceil_int(value: Decimal) -> int:
+    """Whole shares rounded up: only where an amount must actually be covered (withdrawals)."""
+    return int(value.to_integral_value(rounding=ROUND_CEILING))

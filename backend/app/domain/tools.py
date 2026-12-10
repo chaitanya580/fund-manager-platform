@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 
-from app.domain.money import HUNDRED, ZERO, D, floor_int, pct
+from app.domain.money import HUNDRED, ZERO, D, ceil_int, floor_int, pct
 from app.domain.valuation import Row, Valuation
 
 
@@ -60,18 +60,20 @@ def _buy(row: Row, qty: int, reason: str) -> Line:
     return Line(row.symbol, "BUY", qty, row.ltp, row.ltp * qty, ZERO, reason)
 
 
-def _finish(val: Valuation, lines: list[Line], notes: list[str]) -> Preview:
+def _finish(val: Valuation, lines: list[Line], notes: list[str],
+            withdrawn: Decimal = ZERO) -> Preview:
+    """withdrawn: cash leaving the portfolio (target withdrawal); it shrinks the total."""
     lines = [ln for ln in lines if ln.qty > 0]
     delta: dict[str, Decimal] = {}
-    cash = val.cash.market_value
+    cash = val.cash.market_value - withdrawn
+    total = val.total_value - withdrawn
     for ln in lines:
         sign = 1 if ln.side == "BUY" else -1
         delta[ln.symbol] = delta.get(ln.symbol, ZERO) + sign * ln.value
         cash -= sign * ln.value
-    post = {r.symbol: pct(r.market_value + delta.get(r.symbol, ZERO), val.total_value)
-            for r in val.rows}
-    post["CASH"] = pct(cash, val.total_value)
-    return Preview(lines, val.cash.market_value, cash, val.total_value, post, notes)
+    post = {r.symbol: pct(r.market_value + delta.get(r.symbol, ZERO), total) for r in val.rows}
+    post["CASH"] = pct(cash, total)
+    return Preview(lines, val.cash.market_value, cash, total, post, notes)
 
 
 def _sellable(row: Row, free_qty: Mapping[str, int] | None) -> int:
@@ -208,3 +210,215 @@ def profit_booking(
     if not gainers and method is not Method.P4:
         notes.append("No holding has an unrealised gain; nothing to book.")
     return _finish(val, lines, notes)
+
+
+def _merge(lines: list[Line]) -> list[Line]:
+    """Combine lines for the same stock and side (e.g. a withdrawal selling A in two steps)."""
+    out: dict[tuple[str, str], Line] = {}
+    for ln in lines:
+        if ln.qty <= 0:
+            continue
+        k = (ln.symbol, ln.side)
+        if k in out:
+            o = out[k]
+            out[k] = Line(o.symbol, o.side, o.qty + ln.qty, o.price, o.value + ln.value,
+                          o.expected_realised + ln.expected_realised, f"{o.reason}; {ln.reason}")
+        else:
+            out[k] = ln
+    return list(out.values())
+
+
+# ------------------------------------------------------------------ target withdrawal (§3.2)
+def withdrawal(
+    val: Valuation,
+    amount: Decimal,
+    cash_floor_pct: Decimal,
+    method: Method | str = Method.P2,
+    free_qty: Mapping[str, int] | None = None,
+) -> Preview:
+    """Raise `amount` of cash to pay out, in the PRD's order:
+    1. free cash above the floor; 2. overweight stocks, down to target; 3. the rest by a
+    cash-denominated profit-booking rule (P2 by gainers' value, or P4 pro-rata trim).
+    Steps 2-3 round *up* so the amount is actually covered. Tax-lot detail is added by the caller
+    (FIFO is fixed; it can't be steered toward long-term lots, only reported).
+    """
+    amount = D(amount)
+    if amount <= ZERO:
+        raise ToolError("amount must be positive")
+    method = Method(method)
+    if method not in (Method.P2, Method.P4):
+        raise ToolError("withdrawal needs a cash-based rule: P2 or P4")
+    floor_value = val.total_value * D(cash_floor_pct) / HUNDRED
+    notes: list[str] = []
+    lines: list[Line] = []
+    need = amount
+    left = {r.symbol: _sellable(r, free_qty) for r in _priced(val)}
+
+    free_cash = max(val.cash.market_value - floor_value, ZERO)
+    used = min(free_cash, need)
+    need -= used
+    notes.append(f"Step 1: ₹{used:,.2f} from cash above the floor.")
+
+    over = sorted((r for r in _priced(val) if r.target is not None and r.deviation is not None
+                   and r.deviation > ZERO), key=lambda r: -r.deviation)
+    for r in over:
+        if need <= ZERO:
+            break
+        excess = r.market_value - val.total_value * r.target / HUNDRED
+        qty = min(floor_int(excess / r.ltp), ceil_int(need / r.ltp), left[r.symbol])
+        if qty > 0:
+            lines.append(_sell(r, qty, "overweight: sell down to target"))
+            left[r.symbol] -= qty
+            need -= r.ltp * qty
+    if lines:
+        notes.append(f"Step 2: ₹{sum(ln.value for ln in lines):,.2f} from overweight stocks.")
+
+    if need > ZERO:
+        rows = [r for r in _priced(val) if left[r.symbol] > 0]
+        pool = [r for r in rows if r.unrealised > ZERO] if method is Method.P2 else rows
+        if not pool:
+            notes.append("No holding with a gain to sell for the rest.")
+        else:
+            base = sum((r.market_value for r in pool), ZERO)
+            label = f"rest by {method}: " + METHOD_LABELS[method].lower()
+            step3 = ZERO
+            for r in pool:
+                qty = min(ceil_int(need * r.market_value / base / r.ltp), left[r.symbol])
+                if qty > 0:
+                    lines.append(_sell(r, qty, label))
+                    left[r.symbol] -= qty
+                    step3 += r.ltp * qty
+            notes.append(f"Step 3: ₹{step3:,.2f} by {method}.")
+            need -= step3
+
+    raised = sum((ln.value for ln in lines), ZERO) + used
+    if raised < amount:
+        notes.append(f"Short by ₹{amount - raised:,.2f}: needs a manual decision.")
+        return _finish(val, _merge(lines), notes, withdrawn=ZERO)
+    prev = _finish(val, _merge(lines), notes, withdrawn=amount)
+    if prev.cash_after < prev.total_value * D(cash_floor_pct) / HUNDRED:
+        prev.notes.append("Cash ends below the floor of the smaller portfolio; flag for review.")
+    return prev
+
+
+# ------------------------------------------------------------------ averaging down (§3.4)
+def average_down(
+    val: Valuation,
+    symbol: str,
+    cash_floor_pct: Decimal,
+    max_weight_pct: Decimal,
+    tranches: list[Decimal],
+    adds_done: int,
+    thesis_intact: bool,
+    below_trend: bool | None = None,
+) -> Preview:
+    """Buy more of a losing stock only inside hard limits. `tranches` are loss levels from
+    average cost (e.g. -10, -20); each add needs the next tranche reached. Quantity is the
+    smallest of: gap to target, room under the max weight, cash above the floor."""
+    r = next((x for x in val.rows if x.symbol == symbol), None)
+    if r is None or r.qty == 0:
+        raise ToolError(f"{symbol} is not held")
+    if r.ltp is None:
+        raise ToolError(f"no price for {symbol}")
+    blocked: list[str] = []
+    if not thesis_intact:
+        blocked.append("analyst has not marked the thesis intact")
+    if adds_done >= len(tranches):
+        blocked.append(f"all {len(tranches)} adds already used")
+    elif r.unrealised_pct > D(tranches[adds_done]):
+        blocked.append(f"loss is {r.unrealised_pct:.2f}%; next add needs {tranches[adds_done]}%")
+    if below_trend:
+        blocked.append("price is below its 200-day average (trend filter)")
+    if blocked:
+        return _finish(val, [], ["Blocked: " + "; ".join(blocked) + "."])
+
+    p = r.ltp
+    caps = {
+        "target gap": floor_int((val.total_value * r.target / HUNDRED - r.market_value) / p)
+        if r.target is not None else None,
+        "max weight": floor_int((val.total_value * D(max_weight_pct) / HUNDRED
+                                 - r.market_value) / p),
+        "cash above floor": floor_int((val.cash.market_value
+                                       - val.total_value * D(cash_floor_pct) / HUNDRED) / p),
+    }
+    live = {k: max(v, 0) for k, v in caps.items() if v is not None}
+    binding = min(live, key=live.get)
+    qty = live[binding]
+    notes = ["Caps: " + ", ".join(f"{k} {v} sh" for k, v in live.items())
+             + f"; binding: {binding}."]
+    if qty:
+        new_avg = (r.invested + p * qty) / (r.qty + qty)
+        notes.append(f"Average falls from ₹{r.avg_price:,.2f} to ₹{new_avg:,.2f}.")
+        if below_trend is None:
+            notes.append("Trend filter not checked (no 200-day data).")
+    return _finish(val, [_buy(r, qty, f"average down, tranche {adds_done + 1}")], notes)
+
+
+# ------------------------------------------------------------------ partial selling (§3.5)
+def partial_sell(
+    val: Valuation,
+    levels: list[tuple[Decimal, Decimal]],
+    taken: Mapping[str, int] | None = None,
+    symbol: str | None = None,
+    free_qty: Mapping[str, int] | None = None,
+) -> Preview:
+    """Scale out: `levels` are (gain % from average cost, fraction of current quantity to sell),
+    e.g. [(20, 0.25), (35, 0.25)]. `taken` says how many levels each stock has already used;
+    the next untaken level that the gain has reached is proposed."""
+    levels = sorted((D(g), D(f)) for g, f in levels)
+    taken = taken or {}
+    lines = []
+    notes = ["Fraction is of the current quantity; gain is measured from average cost."]
+    for r in _priced(val):
+        if symbol and r.symbol != symbol:
+            continue
+        i = taken.get(r.symbol, 0)
+        if i >= len(levels) or r.unrealised_pct < levels[i][0]:
+            continue
+        gain, frac = levels[i]
+        qty = min(floor_int(r.qty * frac), _sellable(r, free_qty))
+        lines.append(_sell(r, qty, f"+{r.unrealised_pct:.2f}% reached level {i + 1} "
+                                    f"(+{gain}%): sell {frac * HUNDRED:.0f}%"))
+    if not lines:
+        notes.append("No stock has reached its next level.")
+    return _finish(val, lines, notes)
+
+
+# ------------------------------------------------------------------ risk-aware buying (§3.6)
+def position_size(
+    val: Valuation,
+    symbol: str,
+    stop: Decimal,
+    risk_pct: Decimal,
+    cash_floor_pct: Decimal,
+    extra_cash: Decimal = ZERO,
+    avg_volume: int | None = None,
+    liquidity_pct: Decimal = D("5"),
+) -> Preview:
+    """q = min(target gap / P, risk budget / (P - stop), (cash - floor) / P, liquidity cap).
+    extra_cash: proceeds of sales in the same plan, if they may fund this buy."""
+    r = next((x for x in val.rows if x.symbol == symbol), None)
+    if r is None or r.ltp is None:
+        raise ToolError(f"no price for {symbol}")
+    p, stop = r.ltp, D(stop)
+    if not ZERO < stop < p:
+        raise ToolError("stop must be above zero and below the price")
+    risk_budget = val.total_value * D(risk_pct) / HUNDRED
+    caps = {
+        "target gap": floor_int((val.total_value * r.target / HUNDRED - r.market_value) / p)
+        if r.target is not None else None,
+        "risk budget": floor_int(risk_budget / (p - stop)),
+        "cash above floor": floor_int((val.cash.market_value + D(extra_cash)
+                                       - val.total_value * D(cash_floor_pct) / HUNDRED) / p),
+        "liquidity": floor_int(D(avg_volume) * D(liquidity_pct) / HUNDRED)
+        if avg_volume else None,
+    }
+    live = {k: max(v, 0) for k, v in caps.items() if v is not None}
+    binding = min(live, key=live.get)
+    qty = live[binding]
+    notes = ["Caps: " + ", ".join(f"{k} {v} sh" for k, v in live.items())
+             + f"; binding: {binding}.",
+             f"Risk budget ₹{risk_budget:,.2f}; loss at stop ₹{(p - stop) * qty:,.2f}."]
+    if avg_volume is None:
+        notes.append("Liquidity cap not applied (no 20-day volume).")
+    return _finish(val, [_buy(r, qty, f"position size; stop ₹{stop}")], notes)

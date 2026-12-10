@@ -15,10 +15,11 @@ from app.api.serialize import preview_out, s, summary_out, valuation_out
 from app.db import get_db
 from app.domain.ledger import Ledger, LedgerError, LedgerTrade
 from app.domain.money import HUNDRED, ZERO
-from app.domain.tools import Method, ToolError, profit_booking, rebalance
+from app.domain.tools import ToolError
 from app.models import (BrokerAccount, CashMovement, Portfolio, TargetAllocation, Trade, User,
                         utcnow)
 from app.services import load_state
+from app.toolrun import ToolParams, fifo_annotations, run_tool
 
 router = APIRouter(prefix="/api/portfolios", tags=["portfolios"])
 overview_router = APIRouter(prefix="/api", tags=["portfolios"])
@@ -228,29 +229,13 @@ def _priced_state(db: Session, user: User, pid: int):
     return p, st
 
 
-class RebalanceIn(BaseModel):
-    min_ticket: Decimal = Field(default=Decimal("0"), ge=0)
-
-
-class ProfitIn(BaseModel):
-    method: Method
-    amount: Decimal | None = Field(default=None, gt=0)
-    locked: list[str] = []
-
-
-@router.post("/{pid}/tools/rebalance")
-def tool_rebalance(pid: int, body: RebalanceIn, db: Session = Depends(get_db),
-                   user: User = Depends(ANALYSTS)):
-    p, st = _priced_state(db, user, pid)
-    return {"preview": preview_out(rebalance(st.valuation, p.cash_floor_pct, body.min_ticket))}
-
-
-@router.post("/{pid}/tools/profit-booking")
-def tool_profit(pid: int, body: ProfitIn, db: Session = Depends(get_db),
-                user: User = Depends(ANALYSTS)):
+@router.post("/{pid}/tools")
+def run_simulator(pid: int, body: ToolParams, db: Session = Depends(get_db),
+                  user: User = Depends(ANALYSTS)):
+    """Preview any simulator. Nothing is saved; see /proposals to save one for approval."""
     _, st = _priced_state(db, user, pid)
     try:
-        prev = profit_booking(st.valuation, body.method, body.amount, set(body.locked))
+        prev = run_tool(db, st, body)
     except ToolError as e:
         raise HTTPException(422, str(e)) from e
-    return {"preview": preview_out(prev)}
+    return {"preview": preview_out(prev, fifo_annotations(st, prev))}

@@ -55,15 +55,24 @@ def test_overview_totals(fm, app):
 
 
 def test_rebalance_and_profit_booking(fm):
-    r = fm.post("/api/portfolios/1/tools/rebalance", json={}).json()["preview"]
+    r = fm.post("/api/portfolios/1/tools", json={"kind": "rebalance"}).json()["preview"]
     assert [(ln["symbol"], ln["side"], ln["qty"]) for ln in r["lines"]] == [
         ("STOCKA", "SELL", 7), ("STOCKB", "BUY", 26)]
     assert r["cash_after"] == "17540.00"
-    r = fm.post("/api/portfolios/1/tools/profit-booking",
-                json={"method": "P1", "amount": "10000"}).json()["preview"]
+    r = fm.post("/api/portfolios/1/tools",
+                json={"kind": "profit_booking", "method": "P1", "amount": "10000"}).json()["preview"]
     assert (r["cash_raised"], r["realised"]) == ("58920.00", "9820.00")
-    assert fm.post("/api/portfolios/1/tools/profit-booking",
-                   json={"method": "P2"}).status_code == 422
+    # FIFO: 25 A come from lot A-1 at ₹1,000 -> ₹8,000; avg-cost view says ₹5,500
+    a = next(ln for ln in r["lines"] if ln["symbol"] == "STOCKA")
+    assert (a["expected_realised"], a["fifo"]["realised"]) == ("5500.00", "8000.00")
+    assert fm.post("/api/portfolios/1/tools",
+                   json={"kind": "profit_booking", "method": "P2"}).status_code == 422
+    for body in ({"kind": "withdrawal", "amount": "25000"},
+                 {"kind": "average_down", "symbol": "STOCKB", "thesis_intact": True},
+                 {"kind": "partial_sell"},
+                 {"kind": "position_size", "symbol": "STOCKB", "stop": "405"}):
+        assert fm.post("/api/portfolios/1/tools", json=body).status_code == 200, body
+    assert fm.post("/api/portfolios/1/tools", json={"kind": "nope"}).status_code == 422
 
 
 def test_role_and_portfolio_access(app):
@@ -76,7 +85,7 @@ def test_role_and_portfolio_access(app):
     client = login(app, "client@example.test")
     assert client.get("/api/portfolios/1").status_code == 200
     assert client.get("/api/portfolios/1/trades").status_code == 403
-    assert client.post("/api/portfolios/1/tools/rebalance", json={}).status_code == 403
+    assert client.post("/api/portfolios/1/tools", json={"kind": "rebalance"}).status_code == 403
 
 
 def test_trades_targets_and_audit(app, fm):
@@ -98,7 +107,7 @@ def test_trades_targets_and_audit(app, fm):
     assert fm.put("/api/portfolios/1/targets", json=ok).json() == {"version": 2}
     assert [v["version"] for v in fm.get("/api/portfolios/1/targets/history").json()] == [2, 1]
     # STOCKD has a target but no mock price -> simulator refuses rather than guess
-    assert fm.post("/api/portfolios/1/tools/rebalance", json={}).status_code == 409
+    assert fm.post("/api/portfolios/1/tools", json={"kind": "rebalance"}).status_code == 409
 
     admin = login(app, "admin@example.test")
     actions = [a["action"] for a in admin.get("/api/admin/audit").json()]
