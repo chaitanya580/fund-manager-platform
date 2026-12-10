@@ -125,7 +125,7 @@ def rebalance(
         qty = min(wanted, affordable)
         if qty < wanted:
             notes.append(f"{r.symbol}: buy cut from {wanted} to {qty} shares to keep cash at or "
-                         f"above the {cash_floor_pct}% floor")
+                         f"above the {D(cash_floor_pct).normalize():f}% floor")
         if qty and r.ltp * qty >= min_ticket:
             lines.append(_buy(r, qty, f"{r.deviation:+.2f} pp under target; buy toward target"))
             budget -= r.ltp * qty

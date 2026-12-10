@@ -21,6 +21,7 @@ from app.models import (BrokerAccount, CashMovement, Portfolio, TargetAllocation
 from app.services import load_state
 
 router = APIRouter(prefix="/api/portfolios", tags=["portfolios"])
+overview_router = APIRouter(prefix="/api", tags=["portfolios"])
 FM = require_roles("fund_manager")
 STAFF = require_roles("admin", "fund_manager", "analyst")
 ANALYSTS = require_roles("fund_manager", "analyst")
@@ -32,6 +33,24 @@ def list_portfolios(db: Session = Depends(get_db), user: User = Depends(current_
     for pid in sorted(accessible_portfolio_ids(db, user)):
         out.append(summary_out(load_state(db, db.get(Portfolio, pid))))
     return out
+
+
+@overview_router.get("/overview")
+def overview(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Firm overview (screen S2): totals computed here in Decimal, not in the browser."""
+    states = [load_state(db, db.get(Portfolio, pid))
+              for pid in sorted(accessible_portfolio_ids(db, user))]
+    aum = sum((st.valuation.total_value for st in states), ZERO)
+    unreal = sum((st.valuation.unrealised for st in states), ZERO)
+    invested = sum((st.valuation.equity_invested for st in states), ZERO)
+    portfolios = [summary_out(st) for st in states]
+    return {
+        "aum": s(aum), "unrealised": s(unreal), "equity_invested": s(invested),
+        "unrealised_pct": s(unreal / invested * HUNDRED if invested else ZERO),
+        "outside_band": sum(1 for p in portfolios if p["outside_band"]),
+        "missing_prices": sum(1 for p in portfolios if p["missing_prices"]),
+        "portfolios": portfolios,
+    }
 
 
 @router.get("/{pid}")

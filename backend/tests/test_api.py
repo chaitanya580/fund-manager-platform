@@ -46,6 +46,14 @@ def test_prd_portfolio_numbers_over_api(fm):
     assert d["valuation"]["cash"]["market_value"] == "20000.00"
 
 
+def test_overview_totals(fm, app):
+    o = fm.get("/api/overview").json()
+    assert (o["aum"], o["outside_band"], len(o["portfolios"])) == (
+        str(Decimal("350000.00") + Decimal(o["portfolios"][1]["total_value"])), 2, 2)
+    client = login(app, "client@example.test")
+    assert [p["id"] for p in client.get("/api/overview").json()["portfolios"]] == [1]
+
+
 def test_rebalance_and_profit_booking(fm):
     r = fm.post("/api/portfolios/1/tools/rebalance", json={}).json()["preview"]
     assert [(ln["symbol"], ln["side"], ln["qty"]) for ln in r["lines"]] == [
