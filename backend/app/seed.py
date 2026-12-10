@@ -94,8 +94,14 @@ def seed(db: Session, passwords: dict[str, str] | None = None) -> dict[str, str]
 
 
 if __name__ == "__main__":
+    import sys
+
     prepare_dev_schema()
     with SessionLocal() as db:
+        # --if-empty: used at every deploy start; seeds a fresh database once, then does nothing.
+        if "--if-empty" in sys.argv and db.scalar(select(User).limit(1)):
+            print("Database already has users; not seeding.")
+            sys.exit(0)
         creds = seed(db)
     print("Seeded. Temporary passwords (shown once; change at first login):")
     for email, pw in creds.items():

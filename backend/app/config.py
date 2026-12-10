@@ -4,6 +4,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -34,6 +35,16 @@ class Settings(BaseSettings):
     daily_cap: Decimal = Decimal("1000000")
     limit_band_pct: Decimal = Decimal("2")  # LIMIT price within ±2% of LTP
     paper_ignore_market_hours: bool = False  # dev only: allow paper orders outside 09:15-15:30
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg3(cls, v: str) -> str:
+        """Hosts (Render, Heroku) hand out postgres:// or postgresql:// URLs, which SQLAlchemy
+        would open with psycopg2. We ship psycopg 3, so name that driver explicitly."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
 
 @lru_cache

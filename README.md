@@ -69,6 +69,20 @@ FMP_TEST_DATABASE_URL=postgresql+psycopg://...@host/fmp_test .venv/bin/python -m
 The second form runs the suite on an **empty, throwaway** PostgreSQL database (every test drops
 all tables). Both pass on PostgreSQL 16.
 
+## Deploy (demo): Netlify + Render
+
+1. **Backend on Render:** New → Blueprint → this repo. `render.yaml` creates the API (`fmp-api`)
+   and a PostgreSQL database. When asked, set `FMP_FRONTEND_ORIGIN` to your Netlify address.
+   The first start migrates the database and seeds demo users: copy their one-time passwords
+   from the service's **Logs** (shown once). The scheduler worker is commented out (Render has
+   no free worker plan).
+2. **Frontend on Netlify:** import this repo; `netlify.toml` builds `frontend/`. Under Site
+   configuration → Environment variables set `FMP_API_URL` to the Render API address
+   (e.g. `https://fmp-api.onrender.com`, no trailing slash), then redeploy.
+
+Both stay on the mock broker and paper orders. Free Render services sleep when idle, so the
+first sign-in after a while can take about a minute.
+
 ## What's built (PRD milestones)
 
 | PRD | Status |

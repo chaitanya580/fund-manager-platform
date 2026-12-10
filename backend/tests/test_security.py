@@ -31,3 +31,20 @@ def test_token_cipher():
     from cryptography.fernet import Fernet
     c = TokenCipher(Fernet.generate_key().decode())
     assert c.decrypt(c.encrypt("tok")) == "tok"
+
+
+def test_any_secret_works_as_token_key():
+    from cryptography.fernet import Fernet
+
+    from app.security import TokenCipher
+    real = Fernet.generate_key().decode()
+    assert TokenCipher(real).decrypt(TokenCipher(real).encrypt("t")) == "t"
+    host_generated = "q8Zr4kP0w-random-string-from-the-host"
+    assert TokenCipher(host_generated).decrypt(TokenCipher(host_generated).encrypt("t")) == "t"
+
+
+def test_postgres_url_uses_psycopg3():
+    from app.config import Settings
+    for url in ("postgres://u:p@h:5432/d", "postgresql://u:p@h:5432/d"):
+        assert Settings(database_url=url).database_url == "postgresql+psycopg://u:p@h:5432/d"
+    assert Settings(database_url="sqlite:///x.db").database_url == "sqlite:///x.db"

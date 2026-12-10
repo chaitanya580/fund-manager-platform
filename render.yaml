@@ -1,0 +1,55 @@
+# Render Blueprint: the Python API and its PostgreSQL database.
+# Render → New → Blueprint → pick this repo. The frontend stays on Netlify (netlify.toml).
+#
+# On the first start the API migrates the database and seeds demo users; their one-time
+# passwords appear ONCE in the service's Logs. Each must be changed (and TOTP set up) at first
+# sign-in. Paper trading only, with the mock broker: no Zerodha account is touched.
+databases:
+  - name: fmp-db
+    databaseName: fmp
+    user: fmp
+    plan: free            # Render's free database expires after 30 days; upgrade to keep data
+
+services:
+  - type: web
+    name: fmp-api
+    runtime: python
+    rootDir: backend
+    plan: free            # free services sleep when idle; the first request then takes ~1 min
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && python -m app.seed --if-empty && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.1"
+      - key: FMP_DATABASE_URL
+        fromDatabase:
+          name: fmp-db
+          property: connectionString
+      - key: FMP_TOKEN_ENC_KEY
+        generateValue: true
+      - key: FMP_BROKER
+        value: mock
+      - key: FMP_COOKIE_SECURE
+        value: "true"
+      - key: FMP_FRONTEND_ORIGIN    # your Netlify address, e.g. https://your-site.netlify.app
+        sync: false
+
+  # The scheduler (sync, rules, paper fills, valuations). Render has no free tier for background
+  # workers, so it is off. To turn it on (paid), uncomment:
+  # - type: worker
+  #   name: fmp-jobs
+  #   runtime: python
+  #   rootDir: backend
+  #   plan: starter
+  #   buildCommand: pip install -r requirements.txt
+  #   startCommand: python -m app.jobs run
+  #   envVars:
+  #     - key: PYTHON_VERSION
+  #       value: "3.13.1"
+  #     - key: FMP_DATABASE_URL
+  #       fromDatabase:
+  #         name: fmp-db
+  #         property: connectionString
+  #     - key: FMP_BROKER
+  #       value: mock
