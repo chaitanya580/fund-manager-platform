@@ -60,6 +60,20 @@ class TaxLot:
 
 
 @dataclass(frozen=True)
+class CorporateAction:
+    """split: every `old` shares become `new` (e.g. 5:1); lots keep their dates, cost spreads.
+    bonus: `new` extra shares for every `old` held; a new zero-cost lot dated the ex-date.
+    Entitlements that aren't whole shares are refused (cash in lieu is entered by hand)."""
+
+    action_id: str
+    symbol: str
+    kind: str  # split | bonus
+    ex_date: date
+    new: int
+    old: int
+
+
+@dataclass(frozen=True)
 class LotMatch:
     sell_trade_id: str
     lot_id: str
@@ -69,6 +83,8 @@ class LotMatch:
     proceeds: Decimal
     realised_pnl: Decimal
     holding_days: int
+    bought_on: date | None = None
+    sold_on: date | None = None
 
     @property
     def long_term(self) -> bool:
@@ -113,12 +129,47 @@ class Ledger:
     _last: date | None = None
 
     @classmethod
-    def from_trades(cls, trades: list[LedgerTrade], include_charges: bool = True) -> Ledger:
+    def from_trades(cls, trades: list[LedgerTrade], include_charges: bool = True,
+                    actions: list[CorporateAction] = ()) -> Ledger:
         led = cls(include_charges=include_charges)
+        # Corporate actions apply at the start of their ex-date, before that day's trades.
         # Stable sort: same-day trades keep their given order.
-        for t in sorted(trades, key=lambda t: t.trade_date):
-            led.book(t)
+        events = [(a.ex_date, 0, a) for a in actions] + [(t.trade_date, 1, t) for t in trades]
+        for _, _, e in sorted(events, key=lambda x: (x[0], x[1])):
+            if isinstance(e, CorporateAction):
+                led.apply(e)
+            else:
+                led.book(e)
         return led
+
+    def apply(self, a: CorporateAction) -> None:
+        if a.new <= 0 or a.old <= 0:
+            raise LedgerError(f"{a.action_id}: ratio must be positive")
+        lots = self.open_lots(a.symbol)
+        if not lots:
+            return
+        if a.kind == "split":
+            for lot in self.lots[a.symbol]:
+                if (lot.open_qty * a.new) % a.old or (lot.orig_qty * a.new) % a.old:
+                    raise LedgerError(f"{a.action_id}: split gives a fractional share for lot "
+                                      f"{lot.lot_id}; enter cash in lieu by hand")
+            for lot in self.lots[a.symbol]:
+                lot.open_qty = lot.open_qty * a.new // a.old
+                lot.orig_qty = lot.orig_qty * a.new // a.old
+                lot.cost_per_share = lot.cost_per_share * a.old / a.new
+            pos = self._avg[a.symbol]
+            pos.qty = pos.qty * a.new // a.old
+        elif a.kind == "bonus":
+            held = self.open_qty(a.symbol)
+            if (held * a.new) % a.old:
+                raise LedgerError(f"{a.action_id}: bonus gives a fractional share; "
+                                  "enter cash in lieu by hand")
+            extra = held * a.new // a.old
+            self.lots[a.symbol].append(TaxLot(f"{a.action_id}:bonus", a.symbol, a.ex_date,
+                                              extra, extra, ZERO))
+            self._avg[a.symbol].qty += extra
+        else:
+            raise LedgerError(f"{a.action_id}: unknown corporate action {a.kind}")
 
     def book(self, t: LedgerTrade) -> None:
         if t.trade_id in self._seen:
@@ -164,7 +215,8 @@ class Ledger:
             proceeds = per_share * take
             self.matches.append(
                 LotMatch(t.trade_id, lot.lot_id, t.symbol, take, cost, proceeds,
-                         proceeds - cost, (t.trade_date - lot.opened_at).days)
+                         proceeds - cost, (t.trade_date - lot.opened_at).days,
+                         lot.opened_at, t.trade_date)
             )
             lot.open_qty -= take
             left -= take

@@ -20,7 +20,7 @@ from app.models import (BrokerAccount, CashMovement, Portfolio, TargetAllocation
                         utcnow)
 from app.oms import active_halt, paper_fill_count
 from app.proposals import open_breaks
-from app.services import load_state
+from app.services import corporate_actions, load_state
 from app.toolrun import ToolParams, fifo_annotations, run_tool
 
 router = APIRouter(prefix="/api/portfolios", tags=["portfolios"])
@@ -132,7 +132,7 @@ def add_trade(pid: int, body: TradeIn, db: Session = Depends(get_db), user: User
     new = LedgerTrade(ref, body.symbol, body.side, body.qty, body.price, body.trade_date,
                       body.charges)
     try:  # re-book everything so a back-dated sell can't break FIFO history
-        Ledger.from_trades([*st.trades, new])
+        Ledger.from_trades([*st.trades, new], actions=corporate_actions(db))
     except LedgerError as e:
         raise HTTPException(422, str(e)) from e
     t = Trade(portfolio_id=pid, broker_trade_id=ref, symbol=body.symbol, exchange=body.exchange,

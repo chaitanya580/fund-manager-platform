@@ -13,10 +13,11 @@ from app.broker.base import Broker, BrokerError, TokenExpired
 from app.broker.kite import KiteBroker
 from app.broker.mock import MockBroker
 from app.config import get_settings
-from app.domain.ledger import Ledger, LedgerTrade
+from app.domain.ledger import CorporateAction, Ledger, LedgerTrade
 from app.domain.money import ZERO
 from app.domain.valuation import Valuation, trade_cash_flow, value_portfolio
-from app.models import (BrokerAccount, BrokerSession, CashMovement, PaperFill, Portfolio,
+from app.models import (BrokerAccount, BrokerSession, CashMovement, CorporateActionRow, PaperFill,
+                        Portfolio,
                         TargetAllocation, Trade, utcnow)
 from app.security import TokenCipher
 
@@ -84,6 +85,11 @@ class PortfolioState:
     priced_at: datetime
 
 
+def corporate_actions(db: Session) -> list[CorporateAction]:
+    return [CorporateAction(f"CA{a.id}", a.symbol, a.kind, a.ex_date, a.ratio_new, a.ratio_old)
+            for a in db.scalars(select(CorporateActionRow).order_by(CorporateActionRow.ex_date))]
+
+
 def paper_trades(db: Session, portfolio_id: int) -> list[LedgerTrade]:
     rows = db.scalars(select(PaperFill).where(PaperFill.portfolio_id == portfolio_id)
                       .order_by(PaperFill.at, PaperFill.id))
@@ -96,7 +102,7 @@ def load_state(db: Session, portfolio: Portfolio, paper: bool = False) -> Portfo
     trades = ledger_trades(db, portfolio.id)
     if paper:
         trades = trades + paper_trades(db, portfolio.id)
-    ledger = Ledger.from_trades(trades)
+    ledger = Ledger.from_trades(trades, actions=corporate_actions(db))
     cash = cash_balance(db, portfolio.id, trades)
     version, targets = current_targets(db, portfolio.id)
     symbols = sorted({p.symbol for p in ledger.positions()} | set(targets))

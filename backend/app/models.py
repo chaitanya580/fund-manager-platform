@@ -424,3 +424,19 @@ class ReconBreak(Base):
     resolved_by: Mapped[str | None] = mapped_column(String(100))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolution: Mapped[str] = mapped_column(Text, default="")
+
+
+class CorporateActionRow(Base):
+    """Splits and bonuses (PRD §7 corporate_actions). Applies to every portfolio holding the stock.
+    Entered by hand until a data source is chosen (PRD §13.3)."""
+
+    __tablename__ = "corporate_actions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # split | bonus
+    ex_date: Mapped[date] = mapped_column(Date)
+    ratio_new: Mapped[int] = mapped_column(Integer)
+    ratio_old: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

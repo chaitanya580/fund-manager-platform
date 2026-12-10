@@ -92,3 +92,33 @@ def test_properties_quantities_and_totals(seq):
     p = led.position("X")
     if p.qty == 0:
         assert abs(p.realised_avg - p.realised_fifo) < Dm("1e-12")
+
+
+def test_split_rescales_lots_and_keeps_dates():
+    from app.domain.ledger import CorporateAction
+    split = CorporateAction("CA1", "A", "split", date(2026, 6, 1), 5, 1)
+    led = Ledger.from_trades([*TRADES, LedgerTrade("s", "A", "SELL", 100, Dm("264"),
+                                                   date(2026, 11, 20))], actions=[split])
+    p = led.position("A")
+    assert (p.qty, p.avg_price, p.invested) == (400, Dm("220"), Dm("88000"))
+    # 100 post-split shares sold come from lot A-1 (250 shares at ₹200), bought in January
+    [m] = led.matches
+    assert (m.lot_id, m.qty, m.cost, m.bought_on) == ("A-1", 100, Dm("20000"), date(2026, 1, 15))
+    assert p.realised_fifo == Dm("6400")  # same as the unsplit PRD example
+
+
+def test_bonus_adds_zero_cost_lot_dated_ex_date():
+    from app.domain.ledger import CorporateAction
+    bonus = CorporateAction("CA2", "A", "bonus", date(2026, 6, 1), 1, 1)  # 1 for 1
+    led = Ledger.from_trades(TRADES, actions=[bonus])
+    p = led.position("A")
+    assert (p.qty, p.avg_price) == (200, Dm("550"))
+    assert [(lot.lot_id, lot.open_qty, lot.cost_per_share, lot.opened_at)
+            for lot in led.open_lots("A")][-1] == ("CA2:bonus", 100, Dm("0"), date(2026, 6, 1))
+
+
+def test_fractional_entitlement_refused():
+    from app.domain.ledger import CorporateAction
+    with pytest.raises(LedgerError, match="fractional"):
+        Ledger.from_trades(TRADES, actions=[CorporateAction("CA3", "A", "bonus",
+                                                            date(2026, 6, 1), 1, 3)])
