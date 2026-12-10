@@ -1,0 +1,24 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import admin, auth, broker, portfolios
+from app.config import get_settings
+from app.db import Base, engine
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Fund Manager Platform", version="0.1.0")
+    app.add_middleware(CORSMiddleware, allow_origins=[get_settings().frontend_origin],
+                       allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+    for r in (auth.router, portfolios.router, admin.router, broker.router):
+        app.include_router(r)
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "broker": get_settings().broker, "live_orders": False}
+
+    return app
+
+
+Base.metadata.create_all(engine)  # development; use migrations for PostgreSQL
+app = create_app()

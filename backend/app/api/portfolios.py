@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import audit
+from app.api.deps import accessible_portfolio_ids, current_user, get_portfolio, require_roles
+from app.api.serialize import preview_out, s, summary_out, valuation_out
+from app.db import get_db
+from app.domain.ledger import Ledger, LedgerError, LedgerTrade
+from app.domain.money import HUNDRED, ZERO
+from app.domain.tools import Method, ToolError, profit_booking, rebalance
+from app.models import (BrokerAccount, CashMovement, Portfolio, TargetAllocation, Trade, User,
+                        utcnow)
+from app.services import load_state
+
+router = APIRouter(prefix="/api/portfolios", tags=["portfolios"])
+FM = require_roles("fund_manager")
+STAFF = require_roles("admin", "fund_manager", "analyst")
+ANALYSTS = require_roles("fund_manager", "analyst")
+
+
+@router.get("")
+def list_portfolios(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    out = []
+    for pid in sorted(accessible_portfolio_ids(db, user)):
+        out.append(summary_out(load_state(db, db.get(Portfolio, pid))))
+    return out
+
+
+@router.get("/{pid}")
+def detail(pid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    p = get_portfolio(db, user, pid)
+    st = load_state(db, p)
+    acct = db.get(BrokerAccount, p.broker_account_id) if p.broker_account_id else None
+    return {
+        **summary_out(st),
+        "settings": {"cash_floor_pct": s(p.cash_floor_pct), "cash_target_pct":
+                     s(p.cash_target_pct), "rebalance_band_pp": s(p.rebalance_band_pp)},
+        "target_version": st.target_version,
+        "broker_status": acct.status if acct else "none",
+        "priced_at": st.priced_at.isoformat() + "Z",
+        "valuation": valuation_out(st.valuation),
+        "can_edit": user.role == "fund_manager",
+    }
+
+
+@router.get("/{pid}/holdings/{symbol}")
+def holding(pid: int, symbol: str, db: Session = Depends(get_db), user: User = Depends(STAFF)):
+    p = get_portfolio(db, user, pid)
+    led = load_state(db, p).ledger
+    pos = led.position(symbol)
+    return {
+        "symbol": symbol, "qty": pos.qty, "avg_price": s(pos.avg_price),
+        "fifo_avg_price": s(pos.fifo_avg_price), "invested": s(pos.invested),
+        "fifo_cost": s(pos.fifo_cost), "realised_avg": s(pos.realised_avg),
+        "realised_fifo": s(pos.realised_fifo),
+        "open_lots": [{"lot_id": lot.lot_id, "opened_at": lot.opened_at.isoformat(),
+                       "orig_qty": lot.orig_qty, "open_qty": lot.open_qty,
+                       "cost_per_share": s(lot.cost_per_share)} for lot in led.open_lots(symbol)],
+        "matches": [{"sell_trade_id": m.sell_trade_id, "lot_id": m.lot_id, "qty": m.qty,
+                     "cost": s(m.cost), "proceeds": s(m.proceeds),
+                     "realised_pnl": s(m.realised_pnl), "holding_days": m.holding_days,
+                     "long_term": m.long_term} for m in led.matches if m.symbol == symbol],
+    }
+
+
+# ------------------------------------------------------------------ trades & cash
+class TradeIn(BaseModel):
+    symbol: str = Field(min_length=1, max_length=40, pattern=r"^[A-Z0-9&\-]+$")
+    exchange: Literal["NSE", "BSE"] = "NSE"
+    side: Literal["BUY", "SELL"]
+    qty: int = Field(gt=0)
+    price: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
+    charges: Decimal = Field(default=Decimal("0"), ge=0, max_digits=16, decimal_places=4)
+    trade_date: date
+    ref: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/{pid}/trades")
+def trades(pid: int, db: Session = Depends(get_db), user: User = Depends(STAFF)):
+    get_portfolio(db, user, pid)
+    rows = db.scalars(select(Trade).where(Trade.portfolio_id == pid)
+                      .order_by(Trade.trade_date.desc(), Trade.id.desc()))
+    return [{"id": t.id, "ref": t.broker_trade_id, "symbol": t.symbol, "exchange": t.exchange,
+             "side": t.side, "qty": t.qty, "price": s(t.price), "charges": s(t.charges),
+             "trade_date": t.trade_date.isoformat(), "source": t.source} for t in rows]
+
+
+@router.post("/{pid}/trades", status_code=201)
+def add_trade(pid: int, body: TradeIn, db: Session = Depends(get_db), user: User = Depends(FM)):
+    """Record a trade that already happened (e.g. history before Zerodha sync). Not an order."""
+    p = get_portfolio(db, user, pid)
+    if body.trade_date > date.today():
+        raise HTTPException(422, "Trade date is in the future")
+    st = load_state(db, p)
+    ref = body.ref or f"M-{utcnow():%Y%m%d%H%M%S%f}"
+    new = LedgerTrade(ref, body.symbol, body.side, body.qty, body.price, body.trade_date,
+                      body.charges)
+    try:  # re-book everything so a back-dated sell can't break FIFO history
+        Ledger.from_trades([*st.trades, new])
+    except LedgerError as e:
+        raise HTTPException(422, str(e)) from e
+    t = Trade(portfolio_id=pid, broker_trade_id=ref, symbol=body.symbol, exchange=body.exchange,
+              side=body.side, qty=body.qty, price=body.price, charges=body.charges,
+              trade_date=body.trade_date, source="manual")
+    db.add(t)
+    db.flush()
+    audit.record(db, user.email, "trade.add", f"trade:{t.id}", after=body.model_dump())
+    db.commit()
+    return {"id": t.id, "ref": ref}
+
+
+class CashIn(BaseModel):
+    kind: Literal["deposit", "withdrawal", "dividend", "charge"]
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
+    on: date
+
+
+@router.post("/{pid}/cash", status_code=201)
+def add_cash(pid: int, body: CashIn, db: Session = Depends(get_db), user: User = Depends(FM)):
+    p = get_portfolio(db, user, pid)
+    if body.kind in ("withdrawal", "charge") and body.amount > load_state(db, p).cash:
+        raise HTTPException(422, "Not enough cash")
+    m = CashMovement(portfolio_id=pid, kind=body.kind, amount=body.amount, on=body.on)
+    db.add(m)
+    db.flush()
+    audit.record(db, user.email, "cash.add", f"cash:{m.id}", after=body.model_dump())
+    db.commit()
+    return {"id": m.id}
+
+
+# ------------------------------------------------------------------ targets & settings
+class TargetsIn(BaseModel):
+    targets: dict[str, Decimal]
+    cash_target_pct: Decimal = Field(ge=0, le=100)
+
+
+@router.get("/{pid}/targets/history")
+def target_history(pid: int, db: Session = Depends(get_db), user: User = Depends(STAFF)):
+    get_portfolio(db, user, pid)
+    out: dict[int, dict] = {}
+    for r in db.scalars(select(TargetAllocation).where(TargetAllocation.portfolio_id == pid)
+                        .order_by(TargetAllocation.version.desc())):
+        v = out.setdefault(r.version, {"version": r.version,
+                                       "effective_from": r.effective_from.isoformat() + "Z",
+                                       "targets": {}})
+        v["targets"][r.symbol] = s(r.target_pct)
+    return list(out.values())
+
+
+@router.put("/{pid}/targets")
+def set_targets(pid: int, body: TargetsIn, db: Session = Depends(get_db),
+                user: User = Depends(FM)):
+    """Writes a new version; earlier versions stay as history (PRD §7)."""
+    p = get_portfolio(db, user, pid)
+    bad = [k for k, v in body.targets.items() if v < 0 or v > 100 or not k.strip()]
+    if bad:
+        raise HTTPException(422, f"Invalid targets: {', '.join(bad)}")
+    total = sum(body.targets.values(), ZERO) + body.cash_target_pct
+    if total != HUNDRED:
+        raise HTTPException(422, f"Targets plus cash must add up to 100% (now {total}%)")
+    st = load_state(db, p)
+    version = st.target_version + 1
+    now = utcnow()
+    for sym, t in body.targets.items():
+        db.add(TargetAllocation(portfolio_id=pid, version=version, symbol=sym.strip().upper(),
+                                target_pct=t, effective_from=now))
+    before = {"targets": {r.symbol: s(r.target) for r in st.valuation.rows if r.target},
+              "cash_target_pct": s(p.cash_target_pct)}
+    p.cash_target_pct = body.cash_target_pct
+    audit.record(db, user.email, "targets.set", f"portfolio:{pid}", before=before,
+                 after={"version": version, **body.model_dump()})
+    db.commit()
+    return {"version": version}
+
+
+class SettingsIn(BaseModel):
+    cash_floor_pct: Decimal = Field(ge=0, le=100)
+    rebalance_band_pp: Decimal = Field(gt=0, le=50)
+
+
+@router.put("/{pid}/settings")
+def set_settings(pid: int, body: SettingsIn, db: Session = Depends(get_db),
+                 user: User = Depends(FM)):
+    p = get_portfolio(db, user, pid)
+    before = {"cash_floor_pct": p.cash_floor_pct, "rebalance_band_pp": p.rebalance_band_pp}
+    p.cash_floor_pct, p.rebalance_band_pp = body.cash_floor_pct, body.rebalance_band_pp
+    audit.record(db, user.email, "portfolio.settings", f"portfolio:{pid}", before=before,
+                 after=body.model_dump())
+    db.commit()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ simulators (preview only)
+def _priced_state(db: Session, user: User, pid: int):
+    p = get_portfolio(db, user, pid)
+    st = load_state(db, p)
+    if st.valuation.missing_prices:
+        raise HTTPException(409, "No live price for " + ", ".join(st.valuation.missing_prices)
+                            + (f" ({st.price_error})" if st.price_error else "")
+                            + "; the simulator needs current prices.")
+    return p, st
+
+
+class RebalanceIn(BaseModel):
+    min_ticket: Decimal = Field(default=Decimal("0"), ge=0)
+
+
+class ProfitIn(BaseModel):
+    method: Method
+    amount: Decimal | None = Field(default=None, gt=0)
+    locked: list[str] = []
+
+
+@router.post("/{pid}/tools/rebalance")
+def tool_rebalance(pid: int, body: RebalanceIn, db: Session = Depends(get_db),
+                   user: User = Depends(ANALYSTS)):
+    p, st = _priced_state(db, user, pid)
+    return {"preview": preview_out(rebalance(st.valuation, p.cash_floor_pct, body.min_ticket))}
+
+
+@router.post("/{pid}/tools/profit-booking")
+def tool_profit(pid: int, body: ProfitIn, db: Session = Depends(get_db),
+                user: User = Depends(ANALYSTS)):
+    _, st = _priced_state(db, user, pid)
+    try:
+        prev = profit_booking(st.valuation, body.method, body.amount, set(body.locked))
+    except ToolError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"preview": preview_out(prev)}
