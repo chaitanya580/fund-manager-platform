@@ -6,15 +6,20 @@ Only endpoints listed as [Verified] in PRD §4 are used:
   GET       /portfolio/holdings
   GET       /quote/ltp?i=EXCHANGE:SYMBOL   (1 request/second; up to 1,000 instruments)
 Requests carry "X-Kite-Version: 3" and "Authorization: token api_key:access_token".
+  GET       /trades                       (today's executed trades)
+  GET       /instruments/:exchange        (instrument master CSV, for instrument tokens)
+  GET       /instruments/historical/:instrument_token/day?from=&to=   (3 requests/second)
 No order endpoint is implemented: orders are paper-only until the PRD's Gate 3.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -84,6 +89,7 @@ class _QuoteThrottle:
 
 
 _quote_throttle = _QuoteThrottle()
+_hist_throttle = _QuoteThrottle(0.35)  # historical: 3 requests/second
 
 
 class KiteBroker:
@@ -121,3 +127,47 @@ class KiteBroker:
             )
             for h in self._get("/portfolio/holdings")
         ]
+
+    def trades(self) -> list[dict]:
+        """Today's executed trades (Kite returns only the current day)."""
+        return [
+            {"trade_id": str(t["trade_id"]), "order_id": str(t.get("order_id", "")),
+             "symbol": t["tradingsymbol"], "exchange": t["exchange"],
+             "side": t["transaction_type"], "qty": int(t["quantity"]),
+             "price": Decimal(str(t["average_price"])),
+             "time": t.get("fill_timestamp") or t.get("exchange_timestamp")}
+            for t in self._get("/trades")
+        ]
+
+    def _token(self, symbol: str, exchange: str) -> int:
+        key = (exchange, symbol)
+        if key not in _instrument_tokens:
+            resp = self._c.get(f"/instruments/{exchange}", headers=self._h)
+            if resp.status_code >= 400:
+                _unwrap(resp)
+            for row in csv.DictReader(io.StringIO(resp.text)):
+                _instrument_tokens[(row["exchange"], row["tradingsymbol"])] = int(
+                    row["instrument_token"])
+        if key not in _instrument_tokens:
+            raise BrokerError(f"{exchange}:{symbol} not in the instrument master")
+        return _instrument_tokens[key]
+
+    def daily_candles(self, symbol: str, start: date, end: date, exchange: str = "NSE"):
+        """[(day, open, high, low, close, volume)]. The docs don't state the maximum range per
+        request, so ask for at most 365 days at a time."""
+        token = self._token(symbol, exchange)
+        out = []
+        frm = start
+        while frm <= end:
+            to = min(frm + timedelta(days=364), end)
+            _hist_throttle.wait()
+            data = self._get(f"/instruments/historical/{token}/day",
+                             params={"from": frm.isoformat(), "to": to.isoformat()})
+            for ts, o, h, lo, c, v in data["candles"]:
+                out.append((datetime.fromisoformat(ts).date(), *(Decimal(str(x))
+                                                                  for x in (o, h, lo, c)), int(v)))
+            frm = to + timedelta(days=1)
+        return out
+
+
+_instrument_tokens: dict[tuple[str, str], int] = {}

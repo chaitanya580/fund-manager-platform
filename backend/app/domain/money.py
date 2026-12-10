@@ -35,3 +35,11 @@ def pct(part: Decimal, whole: Decimal) -> Decimal:
 def ceil_int(value: Decimal) -> int:
     """Whole shares rounded up: only where an amount must actually be covered (withdrawals)."""
     return int(value.to_integral_value(rounding=ROUND_CEILING))
+
+
+TICK = Decimal("0.05")  # NSE equity tick size (most stocks)
+
+
+def to_tick(value: Decimal, rounding=ROUND_HALF_UP, tick: Decimal = TICK) -> Decimal:
+    """Round to a multiple of the tick. (Decimal.quantize(0.05) only rounds to 2 dp.)"""
+    return (value / tick).to_integral_value(rounding=rounding) * tick
