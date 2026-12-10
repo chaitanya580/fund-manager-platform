@@ -66,3 +66,11 @@ code.secret { display: block; font-size: 16px; letter-spacing: 2px; padding: 10p
 .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #edf0f5; }
 .chip.warn { background: var(--warn-bg); color: var(--warn); }
 .chip.good { background: #e7f6ef; color: var(--pos); }
+button.danger { background: var(--neg); border-color: var(--neg); }
+.timeline { list-style: none; padding: 0; margin: 0; }
+.timeline li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.status { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #edf0f5; }
+.status.draft { background: #edf0f5; }
+.status.submitted, .status.reviewed, .status.OPEN, .status.SENT, .status.PENDING_SEND { background: #eef2fd; color: #34449a; }
+.status.approved, .status.sent, .status.FILLED { background: #e7f6ef; color: var(--pos); }
+.status.rejected, .status.cancelled, .status.expired, .status.REJECTED, .status.CANCELLED, .status.EXPIRED { background: #fdecea; color: var(--neg); }

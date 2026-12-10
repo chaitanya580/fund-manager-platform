@@ -2,7 +2,7 @@
 // The session lives in an HttpOnly cookie; nothing secret is stored in the browser.
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public detail?: unknown) {
     super(message);
   }
 }
@@ -18,14 +18,17 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const d = (body as { detail?: unknown }).detail;
-    const msg = typeof d === "string" ? d : Array.isArray(d) ? d.map((e) => e.msg).join("; ") : res.statusText;
+    const msg = typeof d === "string" ? d
+      : Array.isArray(d) ? d.map((e) => `${(e.loc ?? []).slice(-1)[0] ?? ""}: ${e.msg}`).join("; ")
+      : d && typeof d === "object" && "message" in d ? String((d as { message: unknown }).message)
+      : res.statusText;
     if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/")) {
       window.location.href = "/login";
     }
     if (res.status === 403 && msg === "password_change_required" && typeof window !== "undefined") {
       window.location.href = "/account/password";
     }
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, d);
   }
   return body as T;
 }
@@ -45,6 +48,7 @@ export type Summary = {
 };
 
 export type Detail = Summary & {
+  book: "real" | "paper"; paper_fills: number; halted: boolean; halt_reason: string | null; open_breaks: number;
   settings: { cash_floor_pct: string; cash_target_pct: string; rebalance_band_pp: string };
   target_version: number; broker_status: string; priced_at: string; can_edit: boolean;
   valuation: {
@@ -53,8 +57,12 @@ export type Detail = Summary & {
   };
 };
 
+export type Fifo = { realised: string; long_term_qty: number; short_term_qty: number; turns_long_soon_qty: number };
+
+export type Check = { name: string; ok: boolean; detail: string; symbol: string | null };
+
 export type Preview = {
-  lines: { symbol: string; side: string; qty: number; price: string; value: string; expected_realised: string; reason: string }[];
+  lines: { symbol: string; side: string; qty: number; price: string; value: string; expected_realised: string; reason: string; fifo: Fifo | null }[];
   cash_before: string; cash_after: string; cash_raised: string; realised: string; total_value: string;
   post_weights: Record<string, string>; notes: string[];
 };

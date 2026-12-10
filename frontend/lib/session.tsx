@@ -41,6 +41,8 @@ export function Shell({ children }: { children: ReactNode }) {
         <Link href="/" className="brand">Fund Manager Platform</Link>
         <nav>
           <Link href="/" className={path === "/" ? "on" : ""}>Overview</Link>
+          <Link href="/proposals" className={path.startsWith("/proposals") ? "on" : ""}>Proposals</Link>
+          {me.role !== "client" && <Link href="/orders" className={path === "/orders" ? "on" : ""}>Orders</Link>}
           {me.role === "admin" && <Link href="/admin" className={path === "/admin" ? "on" : ""}>Admin</Link>}
         </nav>
         <span className="who">
@@ -49,7 +51,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <button className="link" onClick={logout}>Log out</button>
         </span>
       </header>
-      <div className="banner">Read-only and recommendation-first. Nothing here places orders.</div>
+      <div className="banner">Recommendation-first. Approved proposals become PAPER orders only; nothing here can place a real order.</div>
       <main>{children}</main>
     </MeContext.Provider>
   );

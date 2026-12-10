@@ -2,18 +2,20 @@
 
 import { useParams, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type Detail, type Preview, type Row } from "@/lib/api";
+import { api, type Detail, type Row } from "@/lib/api";
 import { pct, pp, rupees, tone } from "@/lib/format";
 import { useMe } from "@/lib/session";
+import { Simulator } from "@/lib/simulator";
 
 export default function PortfolioPage() {
   const { id } = useParams<{ id: string }>();
   const me = useMe();
   const [d, setD] = useState<Detail | null>(null);
+  const [book, setBook] = useState<"real" | "paper">("real");
   const [error, setError] = useState("");
   const load = useCallback(() => {
-    api<Detail>(`/portfolios/${id}`).then(setD).catch((e) => setError(e.message));
-  }, [id]);
+    api<Detail>(`/portfolios/${id}?book=${book}`).then(setD).catch((e) => setError(e.message));
+  }, [id, book]);
   useEffect(load, [load]);
 
   if (error) return <div className="error">{error}</div>;
@@ -30,11 +32,22 @@ export default function PortfolioPage() {
         as of {new Date(d.priced_at).toLocaleString("en-IN")} · targets v{d.target_version} ·
         band ±{Number(d.settings.rebalance_band_pp)} pp · cash floor {Number(d.settings.cash_floor_pct)}%
       </p>
+      {d.halted && <div className="error">Trading halted (kill switch): {d.halt_reason}. No orders can be sent.</div>}
+      {d.open_breaks > 0 && <div className="error">{d.open_breaks} open reconciliation break(s): new proposals are blocked until resolved.</div>}
       {d.price_error && <div className="note">{d.price_error}</div>}
       {v.missing_prices.length > 0 && (
         <div className="note">No live price for {v.missing_prices.join(", ")}: valued at cost, and the simulators are disabled.</div>
       )}
       <BrokerCard id={id} />
+      <div className="row" style={{ alignItems: "center", marginBottom: 8 }}>
+        <div className="tabs" style={{ margin: 0 }}>
+          <button className={book === "real" ? "on" : ""} onClick={() => setBook("real")}>Real book</button>
+          <button className={book === "paper" ? "on" : ""} onClick={() => setBook("paper")}>Paper book{d.paper_fills ? ` (${d.paper_fills} fills)` : ""}</button>
+        </div>
+        {book === "paper" && <span className="small muted">Real ledger plus simulated paper fills. Paper trades never touch the real ledger.</span>}
+        <span style={{ flex: 1 }} />
+        {(me.role === "fund_manager" || me.role === "admin") && <KillSwitch id={id} halted={d.halted} onChange={load} />}
+      </div>
 
       <div className="kpis">
         <Kpi label="Portfolio value" value={rupees(v.total_value)} />
@@ -45,12 +58,36 @@ export default function PortfolioPage() {
       </div>
 
       <Holdings d={d} staff={staff} id={id} />
-      {simulates && <Simulator id={id} disabled={v.missing_prices.length > 0} />}
-      {d.can_edit && <TargetsEditor d={d} id={id} onSaved={load} />}
-      {d.can_edit && <RecordForms id={id} onSaved={load} />}
+      {simulates && book === "real" && <Simulator id={id} symbols={v.rows.map((r) => r.symbol)} disabled={v.missing_prices.length > 0 || d.open_breaks > 0} />}
+      {d.can_edit && book === "real" && <TargetsEditor d={d} id={id} onSaved={load} />}
+      {d.can_edit && book === "real" && <RecordForms id={id} onSaved={load} />}
       {staff && <Trades id={id} key={d.total_value + d.target_version} />}
     </>
   );
+}
+
+function KillSwitch({ id, halted, onChange }: { id: string; halted: boolean; onChange: () => void }) {
+  const [error, setError] = useState("");
+  async function toggle() {
+    setError("");
+    try {
+      if (halted) {
+        const hs = await api<{ id: number; portfolio_id: number | null; resumed_at: string | null }[]>("/halts");
+        const h = hs.find((x) => x.portfolio_id === Number(id) && !x.resumed_at);
+        if (!h) return setError("This portfolio is halted firm-wide; an admin lifts that on the Orders page.");
+        await api(`/halts/${h.id}/resume`, { method: "POST" });
+      } else {
+        const reason = window.prompt("Reason for halting this portfolio?");
+        if (!reason) return;
+        await api("/halts", { method: "POST", json: { portfolio_id: Number(id), reason } });
+      }
+      onChange();
+    } catch (err) { setError((err as Error).message); }
+  }
+  return <>
+    {error && <span className="error small">{error}</span>}
+    <button className={halted ? "secondary" : "danger"} onClick={toggle}>{halted ? "Resume trading" : "Kill switch: halt"}</button>
+  </>;
 }
 
 function Kpi({ label, value, cls = "" }: { label: string; value: string; cls?: string }) {
@@ -152,78 +189,6 @@ function Lots({ id, symbol }: { id: string; symbol: string }) {
         )}
         <p className="small muted">Long/short term is indicative (over 365 days); a CA must confirm tax treatment.</p>
       </div>
-    </div>
-  );
-}
-
-const METHODS = [
-  { id: "P1", label: "P1 · Realise a profit amount, split by share of gains", amount: "Profit to realise (₹)" },
-  { id: "P2", label: "P2 · Raise a cash amount, split by gainers' value", amount: "Cash to raise (₹)" },
-  { id: "P3", label: "P3 · Sell the gain, keep the principal", amount: null },
-  { id: "P4", label: "P4 · Trim every holding by the same %", amount: "Total to sell (₹)" },
-];
-
-function Simulator({ id, disabled }: { id: string; disabled: boolean }) {
-  const [tab, setTab] = useState<"rebalance" | "profit">("rebalance");
-  const [minTicket, setMinTicket] = useState("0");
-  const [method, setMethod] = useState("P1");
-  const [amount, setAmount] = useState("10000");
-  const [res, setRes] = useState<Preview | null>(null);
-  const [error, setError] = useState("");
-  const m = METHODS.find((x) => x.id === method)!;
-
-  async function run(e: FormEvent) {
-    e.preventDefault();
-    setError(""); setRes(null);
-    try {
-      const out = tab === "rebalance"
-        ? await api<{ preview: Preview }>(`/portfolios/${id}/tools/rebalance`, { method: "POST", json: { min_ticket: minTicket || "0" } })
-        : await api<{ preview: Preview }>(`/portfolios/${id}/tools/profit-booking`, { method: "POST", json: { method, amount: m.amount ? amount : null } });
-      setRes(out.preview);
-    } catch (err) { setError((err as Error).message); }
-  }
-
-  return (
-    <div className="panel">
-      <h2>Simulator <span className="muted small">— preview only; nothing is saved or sent</span></h2>
-      <div className="tabs">
-        <button className={tab === "rebalance" ? "on" : ""} onClick={() => { setTab("rebalance"); setRes(null); }}>Rebalance</button>
-        <button className={tab === "profit" ? "on" : ""} onClick={() => { setTab("profit"); setRes(null); }}>Profit booking</button>
-      </div>
-      <form className="row" onSubmit={run}>
-        {tab === "rebalance" ? (
-          <div><label htmlFor="mt">Minimum trade (₹)</label><input id="mt" className="num" value={minTicket} onChange={(e) => setMinTicket(e.target.value)} inputMode="decimal" /></div>
-        ) : (
-          <>
-            <div style={{ minWidth: 360 }}><label htmlFor="m">Meaning of “proportional”</label>
-              <select id="m" value={method} onChange={(e) => setMethod(e.target.value)}>
-                {METHODS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-              </select></div>
-            {m.amount && <div><label htmlFor="amt">{m.amount}</label><input id="amt" className="num" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" /></div>}
-          </>
-        )}
-        <div><button disabled={disabled}>Preview</button></div>
-      </form>
-      {tab === "profit" && <p className="small muted">The client has not yet chosen which meaning applies (PRD §3.1); compare them here.</p>}
-      {error && <div className="error">{error}</div>}
-      {res && (
-        <>
-          {res.lines.length === 0 ? <div className="ok">Nothing to trade.</div> : (
-            <table>
-              <thead><tr><th>Stock</th><th className="l">Side</th><th>Qty</th><th>Price</th><th>Value</th><th>Expected realised</th><th>Weight after</th><th className="l">Reason</th></tr></thead>
-              <tbody>
-                {res.lines.map((l, i) => (
-                  <tr key={i}><td>{l.symbol}</td><td className={`l ${l.side === "SELL" ? "neg" : "pos"}`}>{l.side}</td><td>{l.qty}</td><td>{rupees(l.price)}</td><td>{rupees(l.value)}</td>
-                    <td className={tone(l.expected_realised)}>{l.side === "SELL" ? rupees(l.expected_realised) : "—"}</td><td>{pct(res.post_weights[l.symbol])}</td><td className="l small">{l.reason}</td></tr>
-                ))}
-                <tr className="total"><td colSpan={4}>Cash {rupees(res.cash_before)} → {rupees(res.cash_after)} ({pct(res.post_weights.CASH)})</td>
-                  <td>{rupees(res.cash_raised)} sold</td><td className={tone(res.realised)}>{rupees(res.realised)}</td><td /><td /></tr>
-              </tbody>
-            </table>
-          )}
-          {res.notes.map((n, i) => <p key={i} className="small muted">• {n}</p>)}
-        </>
-      )}
     </div>
   );
 }
