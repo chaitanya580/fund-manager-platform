@@ -136,6 +136,7 @@ class Portfolio(Base):
     rebalance_band_pp: Mapped[Decimal] = mapped_column(Money, default=Decimal("2"))
     analyst_review_required: Mapped[bool] = mapped_column(Boolean, default=False)
     client_consent_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    max_stock_pct: Mapped[Decimal] = mapped_column(Money, default=Decimal("40"))
 
 
 class TargetAllocation(Base):
@@ -404,3 +405,22 @@ class TradingHalt(Base):
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     resumed_by: Mapped[str | None] = mapped_column(String(100))
     resumed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class ReconBreak(Base):
+    """A mismatch between our ledger and the broker (PRD §9.5). While any is open, the portfolio
+    can't get new proposals."""
+
+    __tablename__ = "recon_breaks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    portfolio_id: Mapped[int] = mapped_column(ForeignKey("portfolios.id"), index=True)
+    sync_run_id: Mapped[int | None] = mapped_column(ForeignKey("sync_runs.id"))
+    kind: Mapped[str] = mapped_column(String(30))  # quantity | avg_price | cash | trade
+    symbol: Mapped[str | None] = mapped_column(String(40))
+    expected: Mapped[str] = mapped_column(String(60), default="")
+    actual: Mapped[str] = mapped_column(String(60), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_by: Mapped[str | None] = mapped_column(String(100))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    resolution: Mapped[str] = mapped_column(Text, default="")

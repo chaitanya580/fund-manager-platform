@@ -16,8 +16,8 @@ from app.config import get_settings
 from app.domain.ledger import Ledger, LedgerTrade
 from app.domain.money import ZERO
 from app.domain.valuation import Valuation, trade_cash_flow, value_portfolio
-from app.models import (BrokerAccount, BrokerSession, CashMovement, Portfolio, TargetAllocation,
-                        Trade, utcnow)
+from app.models import (BrokerAccount, BrokerSession, CashMovement, PaperFill, Portfolio,
+                        TargetAllocation, Trade, utcnow)
 from app.security import TokenCipher
 
 CASH_SIGN = {"deposit": 1, "dividend": 1, "withdrawal": -1, "charge": -1}
@@ -84,8 +84,18 @@ class PortfolioState:
     priced_at: datetime
 
 
-def load_state(db: Session, portfolio: Portfolio) -> PortfolioState:
+def paper_trades(db: Session, portfolio_id: int) -> list[LedgerTrade]:
+    rows = db.scalars(select(PaperFill).where(PaperFill.portfolio_id == portfolio_id)
+                      .order_by(PaperFill.at, PaperFill.id))
+    return [LedgerTrade(f"paper-{f.id}", f.symbol, f.side, f.qty, f.price, f.at.date())
+            for f in rows]
+
+
+def load_state(db: Session, portfolio: Portfolio, paper: bool = False) -> PortfolioState:
+    """paper=True: the real ledger plus simulated paper fills (the "paper book")."""
     trades = ledger_trades(db, portfolio.id)
+    if paper:
+        trades = trades + paper_trades(db, portfolio.id)
     ledger = Ledger.from_trades(trades)
     cash = cash_balance(db, portfolio.id, trades)
     version, targets = current_targets(db, portfolio.id)

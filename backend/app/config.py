@@ -1,5 +1,6 @@
 """Settings, read from FMP_* environment variables or backend/.env (see .env.example)."""
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +28,12 @@ class Settings(BaseSettings):
     max_failed_logins: int = 5
     lockout_minutes: int = 15
     cookie_secure: bool = False  # set True behind HTTPS
+
+    # Pre-trade limits for paper orders (PRD §9.1). Client to set real values.
+    per_order_cap: Decimal = Decimal("500000")
+    daily_cap: Decimal = Decimal("1000000")
+    limit_band_pct: Decimal = Decimal("2")  # LIMIT price within ±2% of LTP
+    paper_ignore_market_hours: bool = False  # dev only: allow paper orders outside 09:15-15:30
 
 
 @lru_cache

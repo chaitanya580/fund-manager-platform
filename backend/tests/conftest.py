@@ -19,7 +19,7 @@ def db_factory(tmp_path):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     with factory() as db:
-        seed(db, passwords={e: PW for e in ("admin@example.test", "fm@example.test",
+        seed(db, passwords={e: PW for e in ("admin@example.test", "fm@example.test", "fm2@example.test",
                                             "analyst@example.test", "client@example.test")})
     return factory
 
@@ -63,3 +63,13 @@ def fm(app):
 @pytest.fixture
 def admin(app):
     return login(app, "admin@example.test")
+
+
+@pytest.fixture
+def fm2(app):
+    return login(app, "fm2@example.test")
+
+
+@pytest.fixture
+def analyst(app):
+    return login(app, "analyst@example.test")

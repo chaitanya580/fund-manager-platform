@@ -18,6 +18,8 @@ from app.domain.money import HUNDRED, ZERO
 from app.domain.tools import ToolError
 from app.models import (BrokerAccount, CashMovement, Portfolio, TargetAllocation, Trade, User,
                         utcnow)
+from app.oms import active_halt, paper_fill_count
+from app.proposals import open_breaks
 from app.services import load_state
 from app.toolrun import ToolParams, fifo_annotations, run_tool
 
@@ -55,9 +57,11 @@ def overview(db: Session = Depends(get_db), user: User = Depends(current_user)):
 
 
 @router.get("/{pid}")
-def detail(pid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def detail(pid: int, book: Literal["real", "paper"] = "real", db: Session = Depends(get_db),
+           user: User = Depends(current_user)):
+    """book=paper overlays simulated paper fills on the real ledger."""
     p = get_portfolio(db, user, pid)
-    st = load_state(db, p)
+    st = load_state(db, p, paper=book == "paper")
     acct = db.get(BrokerAccount, p.broker_account_id) if p.broker_account_id else None
     return {
         **summary_out(st),
@@ -67,7 +71,11 @@ def detail(pid: int, db: Session = Depends(get_db), user: User = Depends(current
         "broker_status": acct.status if acct else "none",
         "priced_at": st.priced_at.isoformat() + "Z",
         "valuation": valuation_out(st.valuation),
-        "can_edit": user.role == "fund_manager",
+        "can_edit": user.role == "fund_manager", "book": book,
+        "paper_fills": paper_fill_count(db, p.id),
+        "halted": (h := active_halt(db, p.id)) is not None,
+        "halt_reason": h.reason if h else None,
+        "open_breaks": len(open_breaks(db, p.id)),
     }
 
 

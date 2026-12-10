@@ -24,6 +24,7 @@ from app.security import hash_password
 USERS = [  # email, name, role, portfolios (by index)
     ("admin@example.test", "Admin", "admin", []),
     ("fm@example.test", "Fund Manager", "fund_manager", [0, 1]),
+    ("fm2@example.test", "Second Fund Manager", "fund_manager", [0, 1]),
     ("analyst@example.test", "Analyst", "analyst", [0]),
     ("client@example.test", "Client One", "client", [0]),
 ]
