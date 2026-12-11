@@ -7,10 +7,12 @@ import { api, type Detail, type Perf, type Row } from "@/lib/api";
 import { Allocation, Diverging, SampleNote, ValueChart, type Slice } from "@/lib/charts";
 import { pct, pp, rupees, tone, when } from "@/lib/format";
 import { useMe } from "@/lib/session";
-import { Simulator } from "@/lib/simulator";
+import { Simulator, type Preset } from "@/lib/simulator";
+import { TaxTab } from "@/lib/tax";
+import { TaxRules } from "@/lib/tax-rules";
 import { Card, DataTable, Empty, Kpi, Loading, PageHeader, PageTabs, RANGES, Seg, type Col, type RangeId } from "@/lib/ui";
 
-type Tab = "holdings" | "performance" | "simulate" | "targets" | "ledger" | "reports";
+type Tab = "holdings" | "performance" | "simulate" | "tax" | "targets" | "ledger" | "reports";
 
 export default function PortfolioPage() {
   return <Suspense fallback={<Loading />}><Portfolio /></Suspense>;
@@ -24,6 +26,7 @@ function Portfolio() {
   const [book, setBook] = useState<"real" | "paper">("real");
   const [tab, setTab] = useState<Tab>((params.get("tab") as Tab) || "holdings");
   const [error, setError] = useState("");
+  const [preset, setPreset] = useState<Preset | null>(null);
   const load = useCallback(() => {
     api<Detail>(`/portfolios/${id}?book=${book}`).then(setD).catch((e) => setError(e.message));
   }, [id, book]);
@@ -38,6 +41,7 @@ function Portfolio() {
     { id: "holdings", label: "Holdings" },
     { id: "performance", label: "Performance" },
     ...(simulates && book === "real" ? [{ id: "simulate" as Tab, label: "Simulate & propose" }] : []),
+    ...(staff && book === "real" ? [{ id: "tax" as Tab, label: "Tax" }] : []),
     ...(book === "real" ? [{ id: "targets" as Tab, label: "Targets & limits" }] : []),
     ...(staff ? [{ id: "ledger" as Tab, label: "Ledger" }] : []),
     ...(book === "real" ? [{ id: "reports" as Tab, label: "Reports" }] : []),
@@ -74,7 +78,7 @@ function Portfolio() {
 
       <PageTabs tabs={tabs} value={active} onChange={setTab} />
       {active === "holdings" && <>
-        <Holdings d={d} staff={staff} id={id} />
+        <Holdings d={d} staff={staff} id={id} onEvaluate={simulates && book === "real" ? (p) => { setPreset({ ...p, nonce: Date.now() }); setTab("simulate"); } : undefined} />
         <div className="grid cols-2">
           <Card title="Allocation" meta="Weight of total value · tick = target">
             <Allocation items={[...v.rows.filter((r) => r.qty > 0 || r.target != null).map((r): Slice => ({ key: r.symbol, label: r.symbol, pct: r.weight, value: r.market_value, target: r.target })),
@@ -86,10 +90,14 @@ function Portfolio() {
         </div>
       </>}
       {active === "performance" && <PerfTab id={id} />}
-      {active === "simulate" && <Simulator id={id} symbols={v.rows.map((r) => r.symbol)} disabled={v.missing_prices.length > 0 || d.open_breaks > 0} />}
+      {active === "simulate" && <Simulator id={id} symbols={v.rows.map((r) => r.symbol)} disabled={v.missing_prices.length > 0 || d.open_breaks > 0} preset={preset} />}
+      {active === "tax" && <>
+        <TaxTab id={id} symbols={v.rows.map((r) => ({ symbol: r.symbol, qty: r.qty, ltp: r.ltp }))} />
+        <TaxRules canAdd={me.role === "fund_manager" || me.role === "admin"} canVerify={me.role === "admin"} />
+      </>}
       {active === "targets" && (d.can_edit ? <TargetsEditor d={d} id={id} onSaved={load} /> : <Card title="Targets"><p className="muted">Only a fund manager can change targets.</p></Card>)}
       {active === "ledger" && <>
-        {d.can_edit && book === "real" && <RecordForms id={id} onSaved={load} />}
+        {d.can_edit && book === "real" && <><RecordForms id={id} onSaved={load} /><ImportTrades id={id} onSaved={load} /></>}
         <Trades id={id} key={d.total_value + d.target_version} />
       </>}
       {active === "reports" && <Reports id={id} />}
@@ -155,26 +163,30 @@ function KillSwitch({ id, halted, onChange }: { id: string; halted: boolean; onC
   </>;
 }
 
-function Bar({ r }: { r: Row }) {
-  const scale = 60; // % shown at full width
-  const w = Math.min(Number(r.weight) / scale * 100, 100);
-  const t = r.target == null ? null : Math.min(Number(r.target) / scale * 100, 100);
-  return (
-    <div className="bar" title={`weight ${pct(r.weight)} · target ${pct(r.target)}`}>
-      <div className={`fill ${r.outside_band ? "out" : ""}`} style={{ width: `${w}%` }} />
-      {t != null && <div className="tick" style={{ left: `${t}%` }} />}
-    </div>
-  );
+type HFilter = "all" | "over" | "under" | "gain" | "loss";
+
+/** Overweight / underweight against target, using the portfolio's rebalance band. */
+function position(r: Row, band: number): { label: string; cls: string; dir: 1 | -1 | 0 } {
+  if (r.deviation == null) return { label: "No target", cls: "muted", dir: 0 };
+  const dv = Number(r.deviation);
+  if (dv > band) return { label: "Overweight", cls: "flag", dir: 1 };
+  if (dv < -band) return { label: "Underweight", cls: "flag", dir: -1 };
+  return { label: dv === 0 ? "On target" : "Within band", cls: "muted", dir: 0 };
 }
 
-type HFilter = "all" | "out" | "gain" | "loss";
+/** % of the holding to sell to bring weight back to target (weight - target) / weight. */
+function trimPct(r: Row): string {
+  const w = Number(r.weight), dv = Number(r.deviation);
+  return Math.min(100, Math.max(1, Math.floor((dv / w) * 100))).toString();
+}
 
-function Holdings({ d, staff, id }: { d: Detail; staff: boolean; id: string }) {
+function Holdings({ d, staff, id, onEvaluate }: { d: Detail; staff: boolean; id: string; onEvaluate?: (p: Omit<Preset, "nonce">) => void }) {
   const v = d.valuation;
+  const band = Number(v.band_pp);
   const [q, setQ] = useState("");
   const [f, setF] = useState<HFilter>("all");
   const rows = v.rows.filter((r) => r.symbol.toLowerCase().includes(q.toLowerCase()) && (
-    f === "all" || (f === "out" && r.outside_band) || (f === "gain" && Number(r.unrealised) > 0) || (f === "loss" && Number(r.unrealised) < 0)));
+    f === "all" || (f === "over" && position(r, band).dir === 1) || (f === "under" && position(r, band).dir === -1) || (f === "gain" && Number(r.unrealised) > 0) || (f === "loss" && Number(r.unrealised) < 0)));
   const cols: Col<Row>[] = [
     { key: "sym", label: "Symbol", align: "l", sort: (r) => r.symbol, render: (r) => <span className="sym">{r.symbol}</span> },
     { key: "qty", label: "Qty", sort: (r) => r.qty, render: (r) => r.qty },
@@ -186,14 +198,22 @@ function Holdings({ d, staff, id }: { d: Detail; staff: boolean; id: string }) {
     { key: "ret", label: "Return", sort: (r) => Number(r.unrealised_pct), td: (r) => tone(r.unrealised_pct), render: (r) => pct(r.unrealised_pct, true) },
     { key: "w", label: "Weight", sort: (r) => Number(r.weight), render: (r) => pct(r.weight) },
     { key: "t", label: "Target", sort: (r) => (r.target == null ? null : Number(r.target)), render: (r) => pct(r.target) },
-    { key: "dev", label: "Deviation", sort: (r) => (r.deviation == null ? null : Number(r.deviation)), td: (r) => (r.outside_band ? "flag" : ""), render: (r) => pp(r.deviation) },
-    { key: "bar", label: "vs target", align: "l", render: (r) => <Bar r={r} /> },
+    { key: "dev", label: "Deviation", title: "Weight − target; ▲ overweight / ▼ underweight when outside the band", sort: (r) => (r.deviation == null ? null : Number(r.deviation)), render: (r) => {
+      const ps = position(r, band);
+      return <>
+        <span className={r.outside_band ? "flag" : ""}>{pp(r.deviation)}</span>
+        {ps.dir !== 0 && <span className="subline"><span className="flag" title={`${ps.label}: outside the ±${band} pp band`}>{ps.dir === 1 ? "▲ Over" : "▼ Under"}</span>
+          {onEvaluate && ps.dir === 1 && r.qty > 0 && <> · <button className="link small" onClick={(e) => { e.stopPropagation(); onEvaluate({ kind: "percent_trade", legs: [{ symbol: r.symbol, side: "SELL", pct: trimPct(r), basis: "holding" }] }); }} title={`Preview selling ${trimPct(r)}% of the holding to return to target`}>Book profit</button></>}
+          {onEvaluate && ps.dir === -1 && <> · <button className="link small" onClick={(e) => { e.stopPropagation(); onEvaluate({ kind: "percent_trade", legs: [{ symbol: r.symbol, side: "BUY", pct: Math.abs(Number(r.deviation)).toFixed(2), basis: "portfolio" }] }); }} title="Preview buying the gap as % of portfolio value">Top up</button></>}
+        </span>}
+      </>;
+    } },
   ];
   return (
-    <Card title="Holdings" flush meta={`Weights include cash. Bar: fill = weight, tick = target, orange = outside ±${Number(v.band_pp)} pp.${staff ? " Click a row for tax lots." : ""}`}
+    <Card title="Holdings" flush meta={`Weights include cash. ▲ Over / ▼ Under = outside the ±${Number(v.band_pp)} pp band; “Book profit” and “Top up” open a % trade preview.${staff ? " Click a row for tax lots." : ""}`}
       actions={<>
         <input className="search" placeholder="Search symbol" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search holdings" />
-        <Seg label="Filter" value={f} onChange={setF} options={[{ id: "all", label: "All" }, { id: "out", label: "Outside band" }, { id: "gain", label: "Gainers" }, { id: "loss", label: "Losers" }]} />
+        <Seg label="Filter" value={f} onChange={setF} options={[{ id: "all", label: "All" }, { id: "over", label: "Overweight" }, { id: "under", label: "Underweight" }, { id: "gain", label: "Gainers" }, { id: "loss", label: "Losers" }]} />
       </>}>
       <DataTable rows={rows} cols={cols} rowKey={(r) => r.symbol} initial={{ key: "mv", dir: -1 }}
         expand={staff ? (r) => (r.qty ? <Lots id={id} symbol={r.symbol} /> : <span className="muted">Not held yet: target only.</span>) : undefined}
@@ -203,12 +223,11 @@ function Holdings({ d, staff, id }: { d: Detail; staff: boolean; id: string }) {
             {staff && <td />}<td className="l"><span className="sym">Cash</span></td><td /><td /><td /><td /><td>{rupees(v.cash.market_value)}</td><td /><td />
             <td>{pct(v.cash.weight)}</td><td>{pct(v.cash.target)}</td>
             <td className={v.cash.outside_band ? "flag" : ""}>{pp(v.cash.deviation)}</td>
-            <td className="l"><Bar r={v.cash} /></td>
           </tr>}
           <tr className="total">
             {staff && <td />}<td className="l">Total</td><td /><td /><td /><td>{rupees(v.equity_invested)}</td>
             <td>{rupees(v.total_value)}</td><td className={tone(v.unrealised)}>{rupees(v.unrealised)}</td>
-            <td className={tone(v.unrealised_pct)}>{pct(v.unrealised_pct, true)}</td><td>100.00%</td><td /><td /><td />
+            <td className={tone(v.unrealised_pct)}>{pct(v.unrealised_pct, true)}</td><td>100.00%</td><td /><td />
           </tr>
         </>} />
     </Card>
@@ -348,6 +367,42 @@ function RecordForms({ id, onSaved }: { id: string; onSaved: () => void }) {
 }
 
 type TradeRow = { id: number; ref: string; symbol: string; side: string; qty: number; price: string; charges: string; trade_date: string; source: string };
+
+type ImportRes = { rows: number; saved: boolean; errors: { line: number | null; error: string }[];
+  preview: { line: number; ref: string; symbol: string; side: string; qty: number; price: string; charges: string; trade_date: string }[] };
+
+function ImportTrades({ id, onSaved }: { id: string; onSaved: () => void }) {
+  const [csv, setCsv] = useState("");
+  const [res, setRes] = useState<ImportRes | null>(null);
+  const [err, setErr] = useState("");
+  async function go(dry: boolean) {
+    setErr("");
+    try {
+      const r = await api<ImportRes>(`/portfolios/${id}/trades/import`, { method: "POST", json: { csv, dry_run: dry } });
+      setRes(r); if (r.saved) { setCsv(""); onSaved(); }
+    } catch (e) { setErr((e as Error).message); }
+  }
+  return (
+    <Card title="Import past trades (CSV)" meta="Records history only; never places an order. Checked against FIFO; nothing is saved unless every row is valid.">
+      <p className="small muted" style={{ marginTop: 0 }}>Columns: <code>symbol, side, qty, price, trade_date</code> (YYYY-MM-DD); optional <code>charges, exchange, ref</code>. A <code>ref</code> (e.g. the contract-note trade id) prevents double imports.</p>
+      <div className="row">
+        <input type="file" accept=".csv,text/csv" aria-label="CSV file" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setCsv(await f.text()); setRes(null); } }} />
+      </div>
+      <textarea rows={5} value={csv} onChange={(e) => { setCsv(e.target.value); setRes(null); }} placeholder={"symbol,side,qty,price,trade_date,charges,ref\nSTOCKA,BUY,10,1200,2025-06-02,15,CN-1001"} style={{ width: "100%", fontFamily: "var(--mono, monospace)", marginTop: 8 }} aria-label="CSV text" />
+      <div className="row" style={{ marginTop: 8 }}>
+        <button className="secondary" disabled={!csv.trim()} onClick={() => go(true)}>Check</button>
+        <button disabled={!res || res.saved || res.errors.length > 0 || res.rows === 0} onClick={() => go(false)}>Import {res && !res.saved && !res.errors.length ? `${res.rows} trades` : ""}</button>
+      </div>
+      {err && <div className="error">{err}</div>}
+      {res?.saved && <div className="ok">Imported {res.rows} trades.</div>}
+      {res && res.errors.length > 0 && <div className="error">{res.errors.length} problem(s); nothing saved:<ul style={{ margin: "4px 0 0 18px" }}>{res.errors.slice(0, 20).map((x, i) => <li key={i}>{x.line ? `Line ${x.line}: ` : ""}{x.error}</li>)}</ul></div>}
+      {res && !res.saved && res.errors.length === 0 && <div className="table-wrap"><table>
+        <thead><tr><th>Line</th><th className="l">Ref</th><th className="l">Date</th><th className="l">Stock</th><th className="l">Side</th><th>Qty</th><th>Price</th><th>Charges</th></tr></thead>
+        <tbody>{res.preview.map((x) => <tr key={x.line}><td>{x.line}</td><td className="l small">{x.ref}</td><td className="l">{x.trade_date}</td><td className="l">{x.symbol}</td><td className="l"><span className={`side ${x.side}`}>{x.side}</span></td><td>{x.qty}</td><td>{rupees(x.price)}</td><td>{rupees(x.charges)}</td></tr>)}</tbody>
+      </table></div>}
+    </Card>
+  );
+}
 
 function Trades({ id }: { id: string }) {
   const [rows, setRows] = useState<TradeRow[] | null>(null);

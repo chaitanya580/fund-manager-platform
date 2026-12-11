@@ -1,5 +1,6 @@
 "use client";
 
+import { SaleTaxBlock } from "@/lib/tax";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -88,6 +89,7 @@ export default function ProposalPage() {
             {im && <><dt>Cash</dt><dd>{rupees(im.cash_before)} ({pct(im.cash_pct_before)}) → <b>{rupees(im.cash_after)}</b> ({pct(im.cash_pct_after)})</dd></>}
             <dt>Estimated costs</dt><dd className="muted">{im?.costs_note ?? "Not modelled; see the contract note after execution."}</dd>
           </dl>
+          {im?.tax && <SaleTaxBlock t={im.tax} />}
           {d.notes.length > 0 && <div style={{ marginTop: 12 }}>{d.notes.filter((n) => n !== rationale).map((n, i) => <p key={i} className="small muted" style={{ margin: "2px 0" }}>• {n}</p>)}</div>}
         </Card>
         <Card title="Risks" meta={im ? "At current prices" : "Shown while the proposal is open"}>

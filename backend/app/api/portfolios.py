@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.api.deps import accessible_portfolio_ids, current_user, get_portfolio, require_roles
 from app.api.serialize import preview_out, s, summary_out, valuation_out
+from app.api.tax import sale_tax
 from app.db import get_db
 from app.domain.ledger import Ledger, LedgerError, LedgerTrade
 from app.domain.money import HUNDRED, ZERO
@@ -236,6 +237,85 @@ def add_trade(pid: int, body: TradeIn, db: Session = Depends(get_db), user: User
     return {"id": t.id, "ref": ref}
 
 
+class ImportIn(BaseModel):
+    csv: str = Field(min_length=1, max_length=2_000_000)
+    dry_run: bool = True
+
+
+IMPORT_COLUMNS = ("symbol", "side", "qty", "price", "trade_date")
+IMPORT_MAX_ROWS = 5000
+
+
+@router.post("/{pid}/trades/import")
+def import_trades(pid: int, body: ImportIn, db: Session = Depends(get_db),
+                  user: User = Depends(FM)):
+    """Bulk-record past trades from CSV (columns: symbol, side, qty, price, trade_date; optional
+    charges, exchange, ref). All rows are checked and re-booked through FIFO together; nothing is
+    saved unless every row is valid and dry_run is false. Records history only: never an order."""
+    import csv
+    import io
+
+    from pydantic import ValidationError
+
+    p = get_portfolio(db, user, pid)
+    reader = csv.DictReader(io.StringIO(body.csv.lstrip("\ufeff")))
+    cols = [c.strip().lower() for c in (reader.fieldnames or [])]
+    missing = [c for c in IMPORT_COLUMNS if c not in cols]
+    if missing:
+        raise HTTPException(422, f"CSV is missing column(s): {', '.join(missing)}")
+    rows, errors = [], []
+    st = load_state(db, p)
+    seen = {t.trade_id for t in st.trades}
+    today = date.today()
+    for n, raw in enumerate(reader, start=2):  # line 1 is the header
+        if n - 1 > IMPORT_MAX_ROWS:
+            raise HTTPException(422, f"At most {IMPORT_MAX_ROWS} rows per import")
+        r = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
+        if not any(r.values()):
+            continue
+        try:
+            t = TradeIn(symbol=r["symbol"].upper(), side=r["side"].upper(), qty=r["qty"],
+                        price=r["price"], trade_date=r["trade_date"],
+                        charges=r.get("charges") or "0", exchange=(r.get("exchange") or "NSE").upper(),
+                        ref=r.get("ref") or None)
+        except ValidationError as e:
+            errors.append({"line": n, "error": "; ".join(
+                f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())})
+            continue
+        if t.trade_date > today:
+            errors.append({"line": n, "error": "trade_date is in the future"})
+            continue
+        ref = t.ref or f"CSV-{utcnow():%Y%m%d%H%M%S}-{n}"
+        if ref in seen:
+            errors.append({"line": n, "error": f"ref {ref} already recorded"})
+            continue
+        seen.add(ref)
+        rows.append((n, ref, t))
+    if not rows and not errors:
+        raise HTTPException(422, "CSV has no rows")
+    if not errors:
+        new = [LedgerTrade(ref, t.symbol, t.side, t.qty, t.price, t.trade_date, t.charges)
+               for _, ref, t in rows]
+        try:
+            Ledger.from_trades([*st.trades, *new], actions=corporate_actions(db))
+        except LedgerError as e:
+            errors.append({"line": None, "error": f"FIFO re-booking failed: {e}"})
+    out = {"rows": len(rows), "errors": errors, "saved": False,
+           "preview": [{"line": n, "ref": ref, "symbol": t.symbol, "side": t.side, "qty": t.qty,
+                        "price": s(t.price), "charges": s(t.charges),
+                        "trade_date": t.trade_date.isoformat()} for n, ref, t in rows[:200]]}
+    if errors or body.dry_run:
+        return out
+    for _, ref, t in rows:
+        db.add(Trade(portfolio_id=pid, broker_trade_id=ref, symbol=t.symbol, exchange=t.exchange,
+                     side=t.side, qty=t.qty, price=t.price, charges=t.charges,
+                     trade_date=t.trade_date, source="import"))
+    audit.record(db, user.email, "trade.import", f"portfolio:{pid}",
+                 after={"rows": len(rows), "refs": [ref for _, ref, _ in rows][:50]})
+    db.commit()
+    return {**out, "saved": True}
+
+
 class CashIn(BaseModel):
     kind: Literal["deposit", "withdrawal", "dividend", "charge"]
     amount: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
@@ -337,4 +417,9 @@ def run_simulator(pid: int, body: ToolParams, db: Session = Depends(get_db),
         prev = run_tool(db, st, body)
     except ToolError as e:
         raise HTTPException(422, str(e)) from e
-    return {"preview": preview_out(prev, fifo_annotations(st, prev))}
+    try:
+        tax = sale_tax(db, st.ledger, [(ln.symbol, ln.qty, ln.price) for ln in prev.lines
+                                       if ln.side == "SELL"])
+    except ValueError:
+        tax = None
+    return {"preview": preview_out(prev, fifo_annotations(st, prev)), "tax": tax}

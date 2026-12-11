@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, type Summary } from "@/lib/api";
 import { ROLE_LABEL } from "@/lib/format";
 import { useMe } from "@/lib/session";
+import { TaxRules } from "@/lib/tax-rules";
 
 type U = { id: number; email: string; name: string; role: string; status: string; totp_enabled: boolean; must_change_password: boolean; portfolio_ids: number[] };
 type A = { id: number; at: string; actor: string; action: string; entity: string; after: unknown };
@@ -92,6 +93,7 @@ export default function AdminPage() {
         </form>
         <p className="small muted">One client, one Zerodha account, one portfolio, until the client confirms otherwise (PRD F3).</p>
       </div>
+      <TaxRules canAdd canVerify />
       <div className="panel">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h2>Audit log</h2>

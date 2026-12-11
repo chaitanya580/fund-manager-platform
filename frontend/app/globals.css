@@ -341,3 +341,6 @@ code.secret { display: block; font-size: 16px; letter-spacing: 2px; padding: 10p
 .card.flush > .skeleton { padding: 18px; }
 .card.flush { overflow: hidden; }
 .sidebar { align-self: start; }
+
+/* Capital-gains estimate block (proposal, simulator) */
+.taxbox { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line, #e3e7ee); border-radius: var(--radius-sm); background: var(--surface-2, #f7f9fc); font-size: 13px; }

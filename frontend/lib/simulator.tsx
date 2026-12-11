@@ -1,13 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type Preview } from "./api";
 import { pct, rupees, tone } from "./format";
+import { SaleTaxBlock, type SaleTax } from "./tax";
 
-type Kind = "rebalance" | "profit_booking" | "withdrawal" | "average_down" | "partial_sell" | "position_size";
+export type Kind = "percent_trade" | "rebalance" | "profit_booking" | "withdrawal" | "average_down" | "partial_sell" | "position_size";
 
 const KINDS: { id: Kind; label: string }[] = [
+  { id: "percent_trade", label: "Buy/sell by %" },
   { id: "rebalance", label: "Rebalance" },
   { id: "profit_booking", label: "Profit booking" },
   { id: "withdrawal", label: "Withdrawal" },
@@ -27,9 +29,19 @@ function Field({ label, children, wide }: { label: string; children: ReactNode; 
   return <div style={wide ? { minWidth: 340 } : undefined}><label>{label}</label>{children}</div>;
 }
 
-export function Simulator({ id, symbols, disabled }: { id: string; symbols: string[]; disabled: boolean }) {
+export type Leg = { symbol: string; side: "BUY" | "SELL"; pct: string; basis: "holding" | "portfolio" };
+/** Opens the simulator on a given tool, e.g. "sell 40% of STOCKA" from the holdings table. */
+export type Preset = { kind: Kind; legs?: Leg[]; nonce: number };
+
+export function Simulator({ id, symbols, disabled, preset }: { id: string; symbols: string[]; disabled: boolean; preset?: Preset | null }) {
   const router = useRouter();
-  const [kind, setKind] = useState<Kind>("rebalance");
+  const [kind, setKind] = useState<Kind>(preset?.kind ?? "percent_trade");
+  const [legs, setLegs] = useState<Leg[]>(preset?.legs ?? [{ symbol: symbols[0] ?? "", side: "SELL", pct: "10", basis: "holding" }]);
+  const [tax, setTax] = useState<SaleTax | null>(null);
+  useEffect(() => {
+    if (!preset) return;
+    setKind(preset.kind); if (preset.legs) setLegs(preset.legs); setRes(null); setError("");
+  }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<Record<string, string>>({
     min_ticket: "0", method: "P1", amount: "10000", w_amount: "25000", w_method: "P2",
     symbol: symbols[0] ?? "", tranches: "-10, -20", max_weight_pct: "40", thesis_intact: "",
@@ -45,6 +57,7 @@ export function Simulator({ id, symbols, disabled }: { id: string; symbols: stri
 
   function build(): object {
     switch (kind) {
+      case "percent_trade": return { kind, legs: legs.map((l) => ({ symbol: l.symbol, side: l.side, pct: l.pct, basis: l.basis })) };
       case "rebalance": return { kind, min_ticket: f.min_ticket || "0" };
       case "profit_booking": return { kind, method: f.method, amount: m.amount ? f.amount : null };
       case "withdrawal": return { kind, amount: f.w_amount, method: f.w_method };
@@ -59,8 +72,8 @@ export function Simulator({ id, symbols, disabled }: { id: string; symbols: stri
     setError(""); setRes(null);
     const p = build();
     try {
-      const out = await api<{ preview: Preview }>(`/portfolios/${id}/tools`, { method: "POST", json: p });
-      setRes(out.preview); setParams(p);
+      const out = await api<{ preview: Preview; tax: SaleTax | null }>(`/portfolios/${id}/tools`, { method: "POST", json: p });
+      setRes(out.preview); setTax(out.tax); setParams(p);
     } catch (err) { setError((err as Error).message); }
   }
 
@@ -84,10 +97,26 @@ export function Simulator({ id, symbols, disabled }: { id: string; symbols: stri
       <h2>Simulator <span className="muted small">: previews only; save one as a proposal to send it for approval</span></h2>
       <div className="tabs">
         {KINDS.map((k) => (
-          <button key={k.id} className={kind === k.id ? "on" : ""} onClick={() => { setKind(k.id); setRes(null); setError(""); }}>{k.label}</button>
+          <button key={k.id} className={kind === k.id ? "on" : ""} onClick={() => { setKind(k.id); setRes(null); setTax(null); setError(""); }}>{k.label}</button>
         ))}
       </div>
       <form className="row" onSubmit={run}>
+        {kind === "percent_trade" && <div style={{ flexBasis: "100%" }}>
+          {legs.map((l, i) => {
+            const upd = (x: Partial<Leg>) => setLegs(legs.map((y, j) => (j === i ? { ...y, ...x } : y)));
+            return (
+              <div className="row" key={i} style={{ marginBottom: 6 }}>
+                <Field label={i === 0 ? "Stock" : ""}><select value={l.symbol} onChange={(e) => upd({ symbol: e.target.value })} aria-label="Stock">{symbols.map((s) => <option key={s}>{s}</option>)}</select></Field>
+                <Field label={i === 0 ? "Side" : ""}><select value={l.side} onChange={(e) => upd({ side: e.target.value as Leg["side"] })} aria-label="Side"><option value="SELL">Sell</option><option value="BUY">Buy</option></select></Field>
+                <Field label={i === 0 ? "Percent" : ""}><input className="num" value={l.pct} onChange={(e) => upd({ pct: e.target.value })} aria-label="Percent" /></Field>
+                <Field label={i === 0 ? "of" : ""}><select value={l.basis} onChange={(e) => upd({ basis: e.target.value as Leg["basis"] })} aria-label="Basis">
+                  <option value="holding">{l.side === "SELL" ? "the holding (shares held)" : "the holding (add to shares held)"}</option>
+                  <option value="portfolio">portfolio value</option></select></Field>
+                {legs.length > 1 && <div style={{ alignSelf: "flex-end" }}><button type="button" className="secondary" onClick={() => setLegs(legs.filter((_, j) => j !== i))} aria-label={`Remove ${l.symbol}`}>Remove</button></div>}
+              </div>);
+          })}
+          <button type="button" className="secondary" onClick={() => setLegs([...legs, { symbol: symbols.find((s) => !legs.some((l) => l.symbol === s)) ?? symbols[0], side: "SELL", pct: "10", basis: "holding" }])}>+ Add stock</button>
+        </div>}
         {kind === "rebalance" && <Field label="Minimum trade (₹)"><input className="num" value={f.min_ticket} onChange={set("min_ticket")} /></Field>}
         {kind === "profit_booking" && <>
           <Field label="Meaning of “proportional”" wide><select value={f.method} onChange={set("method")}>{METHODS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select></Field>
@@ -115,6 +144,7 @@ export function Simulator({ id, symbols, disabled }: { id: string; symbols: stri
         </>}
         <div><button disabled={disabled}>Preview</button></div>
       </form>
+      {kind === "percent_trade" && <p className="small muted">Sells run first and are capped at the shares you can sell; buys are capped so cash stays above the floor (sale proceeds count). Quantities round down to whole shares.</p>}
       {kind === "profit_booking" && <p className="small muted">The client hasn't chosen which meaning applies yet (PRD §3.1); compare them here.</p>}
       {error && <div className="error">{error}</div>}
       {res && (
@@ -140,6 +170,7 @@ export function Simulator({ id, symbols, disabled }: { id: string; symbols: stri
               </tbody>
             </table>
           )}
+          {tax && <SaleTaxBlock t={tax} />}
           {res.notes.map((n, i) => <p key={i} className="small muted">• {n}</p>)}
           {res.lines.length > 0 && (
             <div className="row">

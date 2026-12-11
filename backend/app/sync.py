@@ -65,7 +65,8 @@ def sync_portfolio(db: Session, portfolio: Portfolio, actor: str,
         known = set(db.scalars(select(Trade.broker_trade_id)
                                .where(Trade.portfolio_id == portfolio.id)))
         manual = {(t.symbol, t.side, t.qty, t.trade_date) for t in db.scalars(
-            select(Trade).where(Trade.portfolio_id == portfolio.id, Trade.source == "manual"))}
+            select(Trade).where(Trade.portfolio_id == portfolio.id,
+                   Trade.source.in_(("manual", "import"))))}
         for bt in broker.trades():
             if bt["trade_id"] in known:
                 continue

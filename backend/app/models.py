@@ -165,7 +165,7 @@ class Trade(Base):
     price: Mapped[Decimal] = mapped_column(Money)
     charges: Mapped[Decimal] = mapped_column(Money, default=Decimal("0"))
     trade_date: Mapped[date] = mapped_column(Date)
-    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | broker | paper
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | import | broker | paper
 
 
 class CashMovement(Base):
