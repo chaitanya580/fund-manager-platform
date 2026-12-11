@@ -179,7 +179,8 @@ def summary(stmts: list[Statement], n: int = 5) -> list[str]:
     def score(x: Statement) -> float:
         return (3 if x.is_commitment else 0) + (1 if x.forward else 0) + (1 if x.metric else 0) \
             + (1 if x.target is not None else 0) + abs(x.tone)
-    ranked = sorted(stmts, key=lambda x: (-score(x), x.index))[:n]
+    informative = [x for x in stmts if score(x) > 0] or stmts[:1]  # skip greetings
+    ranked = sorted(informative, key=lambda x: (-score(x), x.index))[:n]
     return [x.text for x in sorted(ranked, key=lambda x: x.index)]
 
 

@@ -131,6 +131,26 @@ New read-only endpoints (all tested in `backend/tests/test_performance*.py`):
 - Under the mock broker, price history is the broker's generated *sample* series. Every chart that uses it is labelled "Sample prices (simulated)".
 - Sector allocation shows **Unclassified**, because no sector data source is configured. Sectors are not guessed.
 
+## Management upgrade (Phases 1-5 of `docs/upgrade-plan.md`)
+
+The plan, feature inventory, gap analysis and priority matrix are in `docs/upgrade-plan.md`.
+
+**Allocation and profit booking (Phase 2)**
+- Holdings flag **▲ Over / ▼ Under** when a weight is outside the rebalance band. *Book profit* opens a preview that sells (weight − target) / weight of the holding. *Top up* buys the gap as a % of portfolio value.
+- The simulator has a **Buy/sell by %** tool: several stocks, % of the holding or % of portfolio value. Sells run first, and buys are capped by the cash floor.
+- **Tax** (`app/domain/tax.py`): FIFO short-term/long-term gains, short-term losses set against long-term gains, the yearly LTCG exemption applied once, and cess. Every simulator preview and proposal shows the extra tax of its sells and what waiting for long-term would save. The portfolio Tax tab adds the financial-year summary and a per-lot sale estimator.
+- Tax rates are **rows in `tax_rules`**, versioned by effective date. Fund managers add versions and only an admin records a chartered accountant's verification. The seeded defaults are marked UNVERIFIED. Surcharge, STT and grandfathering are not modelled.
+- `POST /api/portfolios/{id}/trades/import`: CSV import of past trades. It runs a dry run first and saves all rows or none, re-books everything through FIFO and is audited. It records history only and never places an order.
+
+**Research and behavioural analytics (Phases 3-5)**. Sidebar group *Research*: Behaviour, Companies, Compare, Commitments.
+- `app/domain/behaviour.py` covers volume spikes (≥ 2σ over the prior 20 days) and the volume regime (20 vs 120 days). For each event it measures the week before, the day, the week after, the volume multiple and the surprise against expectations. It also gives a lexicon sentiment with the matched words and plain-language insights. Returns are raw unless the company has a benchmark. The text says "coincided with", never "caused".
+- `app/domain/technical.py` (SMA/EMA/RSI/MACD, volatility, drawdown, 52-week range) and `app/domain/fundamentals.py` (TTM P/E, P/B, ROE, D/E, margins, growth, yield; it lists any missing inputs).
+- `app/domain/transcripts.py` finds forward-looking sentences and extracts commitment candidates with metric, target and deadline (for example "double capacity in two years" → capacity, 2x, call date + 2 years). It flags overdue promises, revised targets and moved deadlines, and computes credibility = (achieved + ½ partly) / judged. An analyst confirms every candidate, and a verdict needs evidence.
+- Endpoints: `/api/companies[/{symbol}]`, `/prices`, `/behaviour`, `/technicals`, `/fundamentals`, `/events`, `/news`, `/transcripts`, `/report.md`, `/api/compare`, `/api/portfolios/{id}/behaviour`, `/api/commitments`, and `/api/research/upload` (CSV for financials, events, news and segments; dry run first).
+- **Data:** nothing is fetched from the web. Research data comes from manual entry, CSV upload, or (later) EcoData. Every row has a `source`. The demo symbols STOCKA–C come with **fictional sample research** (`app/sample_research.py`, source `sample`, names ending "(sample)"), and every screen labels it.
+
+Not done yet (Phases 6–8): the EcoData adapter (no API documentation or credentials yet), Zerodha positions/orders reads, and any live order path. Orders remain paper-only.
+
 ## Decisions and deviations
 
 - **Cash floor is enforced in rebalancing.** The PRD's §3.3 example buys 33 B and leaves cash at

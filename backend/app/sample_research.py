@@ -42,16 +42,17 @@ COMPANIES = [
 ]
 
 SEGMENTS = {
-    "STOCKA": [("Utilities", "820"), ("Process industries", "610"), ("Spares & service", "370")],
-    "STOCKB": [("Gold loans", "2950"), ("Microfinance", "420"), ("Housing", "230")],
-    "STOCKC": [("Snacks", "690"), ("Staples", "540"), ("Exports", "120")],
+    "STOCKA": [("Utilities", "1650"), ("Process industries", "1240"), ("Spares & service", "780")],
+    "STOCKB": [("Gold loans", "3000"), ("Microfinance", "430"), ("Housing", "242")],
+    "STOCKC": [("Snacks", "1450"), ("Staples", "1140"), ("Exports", "266")],
 }
 
-# (symbol, revenue per quarter base, ebitda margin, net margin, equity, debt, dps FY)
+# symbol: (quarterly revenue base, EBITDA margin, net margin, equity, debt, FY dividend/share,
+#          previous FY revenue as a share of the latest)
 FIN = {
-    "STOCKA": (D("450"), D("0.18"), D("0.115"), D("2100"), D("300"), D("12")),
-    "STOCKB": (D("900"), D("0.62"), D("0.27"), D("7200"), D("21000"), D("16")),
-    "STOCKC": (D("335"), D("0.14"), D("0.085"), D("950"), D("120"), D("20")),
+    "STOCKA": (D("900"), D("0.18"), D("0.115"), D("2100"), D("300"), D("12"), D("0.86")),
+    "STOCKB": (D("900"), D("0.62"), D("0.27"), D("7200"), D("21000"), D("16"), D("0.80")),
+    "STOCKC": (D("700"), D("0.15"), D("0.11"), D("1500"), D("120"), D("20"), D("0.93")),
 }
 
 
@@ -90,7 +91,7 @@ def seed_sample_research(db: Session, today: date | None = None) -> None:
         for seg, rev in rows:
             db.add(CompanySegment(symbol=sym, period=f"FY{str(fy.year)[2:]}", segment=seg,
                                   revenue=D(rev), source="sample"))
-    for sym, (q, em, nm, eq, debt, dps) in FIN.items():
+    for sym, (q, em, nm, eq, debt, dps, prev) in FIN.items():
         shares = next(c["shares_outstanding"] for c in COMPANIES if c["symbol"] == sym)
         per_cr = D(shares) / D(10) ** 7
         for i, (qe, lab) in enumerate(_quarters(today)):
@@ -102,7 +103,7 @@ def seed_sample_research(db: Session, today: date | None = None) -> None:
                              equity=eq if i == 3 else None, debt=debt if i == 3 else None,
                              source="sample"))
         for j, fe in enumerate(_fy_ends(today)):
-            rev = (q * 4 * (D("0.88") if j == 0 else D("1.02"))).quantize(D("0.01"))
+            rev = (q * 4 * D("1.02") * (prev if j == 0 else D(1))).quantize(D("0.01"))
             npf = (rev * nm).quantize(D("0.01"))
             db.add(Financial(symbol=sym, period_end=fe, period_type="FY",
                              label=f"FY{str(fe.year)[2:]}", revenue=rev,

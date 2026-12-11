@@ -19,6 +19,10 @@ const PATHS = {
   edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
   half: "M12 21a9 9 0 1 0 0-18v18M12 21a9 9 0 0 1 0-18",
   download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  pulse: "M3 12h4l3-8 4 16 3-8h4",
+  building: "M4 21V5l8-3v19M12 9h8v12M4 21h16M8 8h.01M8 12h.01M8 16h.01M16 13h.01M16 17h.01",
+  columns: "M3 4h7v16H3zM14 4h7v16h-7z",
+  flag: "M5 21V4M5 4h11l-2 4 2 4H5",
   info: "M12 16v-5M12 8h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18",
 } as const;
 

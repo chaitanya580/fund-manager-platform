@@ -102,3 +102,16 @@ Each statement below is labelled as **[Verified]** (checked in code, a test or v
 - **Tax:** a CA must verify the default rules: STCG 20% (s.111A), LTCG 12.5% above ₹1.25 lakh per FY (s.112A), long-term after 12 months, 4% cess, surcharge not modelled. These rates were in force from 23 July 2024 as far as this build knows; they are editable and versioned. Grandfathering for pre-2018 purchases is not modelled.
 - **Transcripts and news:** source and licence (EcoData, a vendor, or company IR sites).
 - **Live trading:** compliance approval, the authorised-signatory list, and a test account for validation.
+
+## 7. Status (11 Dec 2026)
+
+| Phase | Status |
+|---|---|
+| 1 Audit and gap analysis | Done (this document) |
+| 2 Allocation, % trades, tax-aware profit booking, CSV trade import | Done, tested. Tax defaults UNVERIFIED until a CA signs them off |
+| 3 Behavioural analytics | Done, tested. Runs on stored data; demo uses labelled sample data |
+| 4 Conference calls and commitments | Done (rule-based extraction plus analyst review). No AI summaries; audio/video stored as links with a pasted transcript |
+| 5 Research, news, valuation, technicals, comparison, report | Done. News and transcripts are entered or uploaded; no external feed |
+| 6 EcoData integration | Not started: needs API documentation, credentials and licensing terms |
+| 7 Zerodha reads and live execution | Not started. Orders remain paper-only (DB constraint) |
+| 8 Hardening, production readiness | Partly: 152 backend tests, build, end-to-end and responsive checks pass. Not deployed |

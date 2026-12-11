@@ -20,6 +20,12 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { href: "/portfolios", label: "Portfolios", icon: "portfolio", match: (p) => p.startsWith("/portfolios"), show: () => true },
     { href: "/analytics", label: "Analytics", icon: "chart", match: (p) => p.startsWith("/analytics"), show: () => true },
   ] },
+  { group: "Research", items: [
+    { href: "/behaviour", label: "Behaviour", icon: "pulse", match: (p) => p.startsWith("/behaviour"), show: STAFF },
+    { href: "/research", label: "Companies", icon: "building", match: (p) => p.startsWith("/research"), show: STAFF },
+    { href: "/compare", label: "Compare", icon: "columns", match: (p) => p.startsWith("/compare"), show: STAFF },
+    { href: "/commitments", label: "Commitments", icon: "flag", match: (p) => p.startsWith("/commitments"), show: STAFF },
+  ] },
   { group: "Decisions", items: [
     { href: "/recommendations", label: "Recommendations", icon: "spark", match: (p) => p.startsWith("/recommendations"), show: STAFF },
     { href: "/proposals", label: "Proposals & Approvals", icon: "check", match: (p) => p.startsWith("/proposals"), show: () => true },
