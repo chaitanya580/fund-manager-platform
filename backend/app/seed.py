@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.db import SessionLocal, prepare_dev_schema
+from app.sample_research import seed_sample_research
 from app.taxrules import ensure_defaults
 from app.models import (BrokerAccount, CashMovement, Client, Portfolio, TargetAllocation, Trade,
                         User, UserPortfolio)
@@ -96,6 +97,7 @@ def seed(db: Session, passwords: dict[str, str] | None = None,
                                                                         "role": role})
         out[email] = pw
     ensure_defaults(db)
+    seed_sample_research(db)
     db.commit()
     return out
 
