@@ -1,5 +1,7 @@
 # Fund Manager Portfolio Platform
 
+**New here or continuing in a new Claude session? Start with [`docs/HANDOFF.md`](docs/HANDOFF.md).**
+
 Recommendation-first portfolio platform for an Indian investment manager, on Zerodha Kite Connect.
 Built from the PRD & Architecture spec of 23 Nov 2026.
 
@@ -62,7 +64,7 @@ file, then `alembic upgrade head`. `alembic check` fails if models and migration
 ### Tests
 
 ```bash
-cd backend && .venv/bin/python -m pytest          # 89 tests, SQLite
+cd backend && .venv/bin/python -m pytest          # 152 tests, SQLite
 FMP_TEST_DATABASE_URL=postgresql+psycopg://...@host/fmp_test .venv/bin/python -m pytest
 ```
 
