@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.domain.ledger import fifo_what_if
 from app.domain.money import ZERO
-from app.domain.tools import (Method, Preview, average_down, partial_sell, position_size,
-                              profit_booking, rebalance, withdrawal)
+from app.domain.tools import (Method, PercentLeg, Preview, average_down, partial_sell,
+                              percent_trade, position_size, profit_booking, rebalance, withdrawal)
 from app.models import Candle
 from app.services import PortfolioState
 
@@ -65,14 +65,26 @@ class PositionSize(BaseModel):
     liquidity_pct: Annotated[Decimal, Field(gt=0, le=100)] = Decimal("5")
 
 
+class PercentLegIn(BaseModel):
+    symbol: str = Field(min_length=1, max_length=40)
+    side: Literal["BUY", "SELL"]
+    pct: Annotated[Decimal, Field(gt=0, le=100)]
+    basis: Literal["holding", "portfolio"] = "holding"
+
+
+class PercentTrade(BaseModel):
+    kind: Literal["percent_trade"]
+    legs: list[PercentLegIn] = Field(min_length=1, max_length=50)
+
+
 ToolParams = Annotated[Rebalance | ProfitBooking | Withdrawal | AverageDown | PartialSell
-                       | PositionSize, Field(discriminator="kind")]
+                       | PositionSize | PercentTrade, Field(discriminator="kind")]
 tool_params = TypeAdapter(ToolParams)
 
 KIND_LABELS = {
     "rebalance": "Rebalance", "profit_booking": "Profit booking", "withdrawal": "Withdrawal",
     "average_down": "Average down", "partial_sell": "Partial sell",
-    "position_size": "Risk-aware buy",
+    "position_size": "Risk-aware buy", "percent_trade": "Buy/sell by %",
 }
 
 
@@ -112,6 +124,9 @@ def run_tool(db: Session, st: PortfolioState, params: ToolParams) -> Preview:
             _, vol = trend_and_volume(db, params.symbol, row.ltp if row else None)
             return position_size(v, params.symbol, params.stop, params.risk_pct,
                                  p.cash_floor_pct, params.extra_cash, vol, params.liquidity_pct)
+        case PercentTrade():
+            return percent_trade(v, [PercentLeg(x.symbol.upper(), x.side, x.pct, x.basis)
+                                     for x in params.legs], p.cash_floor_pct)
     raise ValueError(params)
 
 

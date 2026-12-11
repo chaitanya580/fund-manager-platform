@@ -422,3 +422,83 @@ def position_size(
     if avg_volume is None:
         notes.append("Liquidity cap not applied (no 20-day volume).")
     return _finish(val, [_buy(r, qty, f"position size; stop ₹{stop}")], notes)
+
+
+# ------------------------------------------------------------------ % buy/sell (management ask)
+@dataclass(frozen=True)
+class PercentLeg:
+    symbol: str
+    side: str  # BUY | SELL
+    pct: Decimal  # 0 < pct <= 100
+    basis: str = "holding"  # holding: % of shares held; portfolio: % of total portfolio value
+
+
+def percent_trade(val: Valuation, legs: list[PercentLeg], cash_floor_pct: Decimal,
+                  free_qty: Mapping[str, int] | None = None) -> Preview:
+    """Buy or sell a percentage of one or many holdings.
+
+    holding basis:   qty = floor(shares held x pct / 100)
+    portfolio basis: qty = floor(total value x pct / 100 / LTP)
+    Sells come first and are capped at the sellable quantity; buys are capped so cash stays at or
+    above the floor (sale proceeds count). Rounded down to whole shares."""
+    rows = {r.symbol: r for r in val.rows}
+    lines: list[Line] = []
+    notes: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for leg in legs:
+        if (leg.symbol, leg.side) in seen:
+            raise ToolError(f"{leg.symbol} {leg.side} is listed twice")
+        seen.add((leg.symbol, leg.side))
+        if not ZERO < leg.pct <= HUNDRED:
+            raise ToolError(f"{leg.symbol}: percentage must be above 0 and at most 100")
+    both = {s for s, side in seen if side == "BUY"} & {s for s, side in seen if side == "SELL"}
+    if both:
+        raise ToolError(f"{', '.join(sorted(both))}: can't buy and sell the same stock at once")
+
+    def qty_for(r: Row, leg: PercentLeg) -> int:
+        if leg.basis == "portfolio":
+            return floor_int(val.total_value * leg.pct / HUNDRED / r.ltp)
+        return floor_int(D(r.qty) * leg.pct / HUNDRED)
+
+    for leg in [x for x in legs if x.side == "SELL"]:
+        r = rows.get(leg.symbol)
+        if r is None or not r.qty:
+            raise ToolError(f"{leg.symbol} is not held")
+        if r.ltp is None:
+            raise ToolError(f"No price for {leg.symbol}")
+        want = qty_for(r, leg)
+        qty = min(want, _sellable(r, free_qty))
+        if qty < want:
+            notes.append(f"{leg.symbol}: sell cut from {want} to {qty} (sellable quantity)")
+        if qty == 0:
+            notes.append(f"{leg.symbol}: {leg.pct}% rounds down to 0 shares")
+            continue
+        basis = "of the holding" if leg.basis == "holding" else "of portfolio value"
+        lines.append(_sell(r, qty, f"Sell {leg.pct.normalize():f}% {basis}; weight now "
+                                   f"{r.weight:.2f}%" + (f" vs target {r.target:.2f}%"
+                                                         if r.target is not None else "")))
+    floor_value = val.total_value * D(cash_floor_pct) / HUNDRED
+    budget = val.cash.market_value + sum((ln.value for ln in lines), ZERO) - floor_value
+    for leg in [x for x in legs if x.side == "BUY"]:
+        r = rows.get(leg.symbol)
+        if r is None:
+            raise ToolError(f"{leg.symbol} has no price or target in this portfolio; add a "
+                            "target first")
+        if r.ltp is None:
+            raise ToolError(f"No price for {leg.symbol}")
+        if leg.basis == "holding" and not r.qty:
+            raise ToolError(f"{leg.symbol} is not held; use % of portfolio value to start a "
+                            "position")
+        want = qty_for(r, leg)
+        qty = min(want, max(floor_int(budget / r.ltp), 0))
+        if qty < want:
+            notes.append(f"{leg.symbol}: buy cut from {want} to {qty} shares to keep cash at or "
+                         f"above the {D(cash_floor_pct).normalize():f}% floor")
+        if qty == 0:
+            continue
+        basis = "of the holding" if leg.basis == "holding" else "of portfolio value"
+        lines.append(_buy(r, qty, f"Buy {leg.pct.normalize():f}% {basis}; weight now "
+                                  f"{r.weight:.2f}%"))
+        budget -= r.ltp * qty
+    notes.append("Charges are not included; the order ticket will show them.")
+    return _finish(val, lines, notes)

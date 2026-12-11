@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app import proposals as svc
 from app.api.deps import accessible_portfolio_ids, current_user, get_portfolio, require_roles
 from app.api.serialize import s
+from app.api.tax import sale_tax
 from app.db import get_db
 from app.domain.tools import ToolError
 from app.models import Order, Portfolio, Proposal, ProposalEvent, ProposalLine, User
@@ -62,7 +63,13 @@ def impact_out(db: Session, p: Proposal, lines: list[ProposalLine]) -> dict | No
             limit_band_pct=get_settings().limit_band_pct, on=date.today())
     except Exception:  # noqa: BLE001 - impact is advisory; never block the proposal screen
         return None
+    try:
+        tax = sale_tax(db, st.ledger, [(ln.symbol, ln.qty, ln.ref_price) for ln in lines
+                                       if ln.side == "SELL"])
+    except ValueError:
+        tax = None
     return {
+        "tax": tax,
         "lines": [{"symbol": x.symbol, "side": x.side, "qty": x.qty, "price": s(x.price),
                    "price_basis": x.price_basis, "value": s(x.value), "qty_before": x.qty_before,
                    "qty_after": x.qty_after, "weight_before": s(x.weight_before),

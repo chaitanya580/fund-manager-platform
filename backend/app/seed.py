@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.db import SessionLocal, prepare_dev_schema
+from app.taxrules import ensure_defaults
 from app.models import (BrokerAccount, CashMovement, Client, Portfolio, TargetAllocation, Trade,
                         User, UserPortfolio)
 from app.security import hash_password, password_problem
@@ -94,6 +95,7 @@ def seed(db: Session, passwords: dict[str, str] | None = None,
         audit.record(db, "seed", "user.create", f"user:{u.id}", after={"email": email,
                                                                         "role": role})
         out[email] = pw
+    ensure_defaults(db)
     db.commit()
     return out
 

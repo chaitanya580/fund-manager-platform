@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -438,5 +439,159 @@ class CorporateActionRow(Base):
     ratio_new: Mapped[int] = mapped_column(Integer)
     ratio_old: Mapped[int] = mapped_column(Integer)
     note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ---------------------------------------------------------------- research (management upgrade)
+# Every research row carries `source`: "manual", "upload", "sample" (fictional demo data, labelled
+# on screen), "ecodata" or "ai" (AI-extracted, needs human review). Nothing unlabelled.
+
+class Company(Base):
+    __tablename__ = "companies"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    exchange: Mapped[str] = mapped_column(String(10), default="NSE")
+    country: Mapped[str] = mapped_column(String(2), default="IN")
+    sector: Mapped[str] = mapped_column(String(100), default="")
+    industry: Mapped[str] = mapped_column(String(100), default="")
+    business_model: Mapped[str] = mapped_column(Text, default="")
+    competitive_advantages: Mapped[str] = mapped_column(Text, default="")
+    key_risks: Mapped[str] = mapped_column(Text, default="")
+    shares_outstanding: Mapped[int | None] = mapped_column(BigInteger)
+    benchmark: Mapped[str | None] = mapped_column(String(40))  # symbol used for relative moves
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    updated_by: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CompanySegment(Base):
+    """Revenue by business segment for one period (for business-model comparisons)."""
+
+    __tablename__ = "company_segments"
+    __table_args__ = (UniqueConstraint("symbol", "period", "segment"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    period: Mapped[str] = mapped_column(String(20))  # e.g. FY2026
+    segment: Mapped[str] = mapped_column(String(100))
+    revenue: Mapped[Decimal] = mapped_column(Money)  # ₹ crore
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+
+
+class Financial(Base):
+    """One reporting period. Amounts in ₹ crore; EPS in ₹ per share."""
+
+    __tablename__ = "financials"
+    __table_args__ = (UniqueConstraint("symbol", "period_end", "period_type"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    period_end: Mapped[date] = mapped_column(Date)
+    period_type: Mapped[str] = mapped_column(String(2))  # Q | FY
+    label: Mapped[str] = mapped_column(String(20), default="")  # e.g. Q2 FY27
+    revenue: Mapped[Decimal | None] = mapped_column(Money)
+    ebitda: Mapped[Decimal | None] = mapped_column(Money)
+    net_profit: Mapped[Decimal | None] = mapped_column(Money)
+    eps: Mapped[Decimal | None] = mapped_column(Money)
+    total_assets: Mapped[Decimal | None] = mapped_column(Money)
+    equity: Mapped[Decimal | None] = mapped_column(Money)
+    debt: Mapped[Decimal | None] = mapped_column(Money)
+    operating_cash_flow: Mapped[Decimal | None] = mapped_column(Money)
+    dividend_per_share: Mapped[Decimal | None] = mapped_column(Money)
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+
+
+class CorporateEvent(Base):
+    """Something investors react to: results, dividend, guidance, news, AGM, rating change.
+    `expected` and `actual` hold the market expectation and the outcome for the same `metric`."""
+
+    __tablename__ = "corporate_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # results | dividend | guidance | news | agm | other
+    event_date: Mapped[date] = mapped_column(Date)
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    metric: Mapped[str] = mapped_column(String(60), default="")  # e.g. eps, revenue, dps
+    expected: Mapped[Decimal | None] = mapped_column(Money)
+    actual: Mapped[Decimal | None] = mapped_column(Money)
+    url: Mapped[str] = mapped_column(String(500), default="")
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    created_by: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NewsItem(Base):
+    __tablename__ = "news_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime)
+    headline: Mapped[str] = mapped_column(String(500))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    publisher: Mapped[str] = mapped_column(String(100), default="")
+    url: Mapped[str] = mapped_column(String(500), default="")
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Transcript(Base):
+    __tablename__ = "transcripts"
+    __table_args__ = (UniqueConstraint("symbol", "period"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    period: Mapped[str] = mapped_column(String(20))  # e.g. Q2 FY27
+    call_date: Mapped[date] = mapped_column(Date)
+    media: Mapped[str] = mapped_column(String(10), default="text")  # text | audio | video
+    source_url: Mapped[str] = mapped_column(String(500), default="")
+    text: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    summary_by: Mapped[str] = mapped_column(String(20), default="")  # rules | ai | analyst
+    source: Mapped[str] = mapped_column(String(20), default="upload")
+    uploaded_by: Mapped[str] = mapped_column(String(100), default="")
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Commitment(Base):
+    """A forward-looking promise made by management, tracked until it is judged."""
+
+    __tablename__ = "commitments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(40), index=True)
+    transcript_id: Mapped[int | None] = mapped_column(ForeignKey("transcripts.id"))
+    statement: Mapped[str] = mapped_column(Text)
+    topic: Mapped[str] = mapped_column(String(30), default="other")
+    metric: Mapped[str] = mapped_column(String(60), default="")
+    baseline: Mapped[Decimal | None] = mapped_column(Money)
+    target: Mapped[Decimal | None] = mapped_column(Money)
+    unit: Mapped[str] = mapped_column(String(20), default="")
+    made_on: Mapped[date] = mapped_column(Date)
+    due_by: Mapped[date | None] = mapped_column(Date)
+    # candidate (extracted, unconfirmed) | open | achieved | partly | missed | withdrawn
+    status: Mapped[str] = mapped_column(String(12), default="candidate")
+    actual: Mapped[Decimal | None] = mapped_column(Money)
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    confidence: Mapped[str] = mapped_column(String(10), default="")  # high | medium | low
+    extracted_by: Mapped[str] = mapped_column(String(10), default="manual")  # rules | ai | manual
+    reviewed_by: Mapped[str | None] = mapped_column(String(100))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class TaxRule(Base):
+    """Versioned capital-gains rules for listed equity. The latest row effective on a sale date
+    applies. Must be verified by a chartered accountant (verified_by)."""
+
+    __tablename__ = "tax_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    effective_from: Mapped[date] = mapped_column(Date)
+    long_term_min_days: Mapped[int] = mapped_column(Integer)  # held MORE than this = long-term
+    stcg_rate_pct: Mapped[Decimal] = mapped_column(Money)
+    ltcg_rate_pct: Mapped[Decimal] = mapped_column(Money)
+    ltcg_exemption: Mapped[Decimal] = mapped_column(Money)  # per financial year, ₹
+    cess_pct: Mapped[Decimal] = mapped_column(Money)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    source_reference: Mapped[str] = mapped_column(String(300), default="")
+    verified_by: Mapped[str | None] = mapped_column(String(100))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
