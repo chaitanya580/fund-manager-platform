@@ -34,6 +34,11 @@ services:
         value: "true"
       - key: FMP_FRONTEND_ORIGIN    # your Netlify address, e.g. https://your-site.netlify.app
         sync: false
+      # Optional: the starting password for fm@example.test (12+ characters). Used only when
+      # the database is first seeded, and must be changed at first sign-in. Leave blank for a
+      # random one, printed in the Logs like the other users'.
+      - key: FMP_SEED_FM_PASSWORD
+        sync: false
 
   # The scheduler (sync, rules, paper fills, valuations). Render has no free tier for background
   # workers, so it is off. To turn it on (paid), uncomment:

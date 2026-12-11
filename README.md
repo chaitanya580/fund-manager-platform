@@ -74,7 +74,8 @@ all tables). Both pass on PostgreSQL 16.
 1. **Backend on Render:** New → Blueprint → this repo. `render.yaml` creates the API (`fmp-api`)
    and a PostgreSQL database. When asked, set `FMP_FRONTEND_ORIGIN` to your Netlify address.
    The first start migrates the database and seeds demo users: copy their one-time passwords
-   from the service's **Logs** (shown once). The scheduler worker is commented out (Render has
+   from the service's **Logs** (shown once). To choose the fund manager's starting password
+   instead, fill in `FMP_SEED_FM_PASSWORD` (12+ characters) before the first deploy. The scheduler worker is commented out (Render has
    no free worker plan).
 2. **Frontend on Netlify:** import this repo; `netlify.toml` builds `frontend/`. Under Site
    configuration → Environment variables set `FMP_API_URL` to the Render API address

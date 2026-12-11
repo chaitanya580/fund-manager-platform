@@ -8,6 +8,7 @@ at first login.
 
 from __future__ import annotations
 
+import os
 import secrets
 from datetime import date
 from decimal import Decimal
@@ -19,7 +20,7 @@ from app import audit
 from app.db import SessionLocal, prepare_dev_schema
 from app.models import (BrokerAccount, CashMovement, Client, Portfolio, TargetAllocation, Trade,
                         User, UserPortfolio)
-from app.security import hash_password
+from app.security import hash_password, password_problem
 
 USERS = [  # email, name, role, portfolios (by index)
     ("admin@example.test", "Admin", "admin", []),
@@ -46,7 +47,10 @@ PORTFOLIOS = [
 ]
 
 
-def seed(db: Session, passwords: dict[str, str] | None = None) -> dict[str, str]:
+def seed(db: Session, passwords: dict[str, str] | None = None,
+         starting: dict[str, str] | None = None) -> dict[str, str]:
+    """passwords: fixed passwords for tests (no forced change). starting: passwords chosen by
+    the operator for first sign-in; like random ones, they must be changed at first login."""
     if db.scalar(select(User).limit(1)):
         raise SystemExit("Database already has users; not seeding.")
     pids = []
@@ -78,7 +82,8 @@ def seed(db: Session, passwords: dict[str, str] | None = None) -> dict[str, str]
 
     out = {}
     for email, name, role, idx in USERS:
-        pw = (passwords or {}).get(email) or secrets.token_urlsafe(12)
+        pw = (passwords or {}).get(email) or (starting or {}).get(email) \
+            or secrets.token_urlsafe(12)
         u = User(email=email, name=name, role=role, password_hash=hash_password(pw),
                  must_change_password=passwords is None, totp_enabled=False, status="active",
                  failed_logins=0)
@@ -102,7 +107,15 @@ if __name__ == "__main__":
         if "--if-empty" in sys.argv and db.scalar(select(User).limit(1)):
             print("Database already has users; not seeding.")
             sys.exit(0)
-        creds = seed(db)
+        starting = {}
+        chosen = os.environ.get("FMP_SEED_FM_PASSWORD", "")
+        if chosen:
+            if problem := password_problem(chosen):
+                print(f"FMP_SEED_FM_PASSWORD ignored: {problem} Using a random password.")
+            else:
+                starting["fm@example.test"] = chosen
+        creds = seed(db, starting=starting)
     print("Seeded. Temporary passwords (shown once; change at first login):")
     for email, pw in creds.items():
-        print(f"  {email:24} {pw}")
+        shown = "(the password you set in FMP_SEED_FM_PASSWORD)" if email in starting else pw
+        print(f"  {email:24} {shown}")

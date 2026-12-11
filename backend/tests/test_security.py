@@ -48,3 +48,21 @@ def test_postgres_url_uses_psycopg3():
     for url in ("postgres://u:p@h:5432/d", "postgresql://u:p@h:5432/d"):
         assert Settings(database_url=url).database_url == "postgresql+psycopg://u:p@h:5432/d"
     assert Settings(database_url="sqlite:///x.db").database_url == "sqlite:///x.db"
+
+
+def test_seed_starting_password_must_be_changed(tmp_path):
+    from sqlalchemy import select
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db import Base, make_engine
+    from app.models import User
+    from app.security import verify_password
+    from app.seed import seed
+    engine = make_engine(f"sqlite:///{tmp_path / 's.db'}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as db:
+        creds = seed(db, starting={"fm@example.test": "my-chosen-password-1"})
+        fm = db.scalar(select(User).where(User.email == "fm@example.test"))
+        assert verify_password("my-chosen-password-1", fm.password_hash)
+        assert fm.must_change_password
+        assert creds["admin@example.test"] != "my-chosen-password-1"
