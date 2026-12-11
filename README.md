@@ -104,6 +104,33 @@ first sign-in after a while can take about a minute.
 | M12 Reports & alerts | Done: CSV holdings, trades and FIFO capital gains by financial year; in-app alerts. Email/WhatsApp alerts not built |
 | M13 Live orders | Deliberately not built |
 
+## Interface (UI/UX redesign)
+
+Navy sidebar with nine sections: Dashboard, Portfolios, Analytics, Recommendations, Proposals & Approvals,
+Orders & Trades, Risk & Rules, Operations, Reports (plus Admin for admins). It collapses to a drawer on phones.
+The typeface is Inter (bundled with `@fontsource-variable/inter`, so there is no font CDN). Charts are hand-written SVG
+(`frontend/lib/charts.tsx`) and use a categorical palette checked for colour-blind safety.
+Shared building blocks are in `frontend/lib/ui.tsx`: a sortable table, status badges (each has an icon and a label),
+KPI tiles, tabs and empty states.
+
+New read-only endpoints (all tested in `backend/tests/test_performance*.py`):
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /api/portfolios/{id}/performance?days=` | Daily value series rebuilt from the ledger (trades, cash movements, corporate actions) and the stored daily closes. Also time-weighted, daily and overall return (`app/domain/performance.py`). |
+| `GET /api/performance?days=` | The same, combined across every portfolio the user can see. |
+| `GET /api/activity?limit=` | Recent trades and cash movements across portfolios (staff only). |
+| `GET /api/limits` | Firm order limits from config: per-order cap, daily cap, LIMIT band. Paper/LIMIT/CNC only. |
+
+**Other additions to existing endpoints**
+- `/api/overview` now includes realised P&L, cash and market value, and holdings summed across portfolios.
+- Proposal detail now includes `impact` (`app/domain/impact.py`): weight before and after each trade, cash before and after, FIFO short/long-term quantity, and risk flags (concentration, cash floor, band, price drift, oversell). Trading costs are deliberately **not** modelled; the screen says they come from the contract note.
+- Proposal summaries now include `execution` (executed / partially filled / working / cancelled), derived from the proposal's paper orders.
+
+**Data caveats**
+- Under the mock broker, price history is the broker's generated *sample* series. Every chart that uses it is labelled "Sample prices (simulated)".
+- Sector allocation shows **Unclassified**, because no sector data source is configured. Sectors are not guessed.
+
 ## Decisions and deviations
 
 - **Cash floor is enforced in rebalancing.** The PRD's §3.3 example buys 33 B and leaves cash at

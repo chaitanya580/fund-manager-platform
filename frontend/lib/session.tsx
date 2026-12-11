@@ -5,17 +5,41 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError, type Me } from "./api";
 import { ROLE_LABEL } from "./format";
+import { Icon, type IconName } from "./icons";
 
 const MeContext = createContext<Me | null>(null);
 export const useMe = () => useContext(MeContext);
 
 const OPEN = ["/login"];
 
+type NavItem = { href: string; label: string; icon: IconName; match: (p: string) => boolean; show: (role: string) => boolean };
+const STAFF = (r: string) => r !== "client";
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "Portfolio", items: [
+    { href: "/", label: "Dashboard", icon: "dashboard", match: (p) => p === "/", show: () => true },
+    { href: "/portfolios", label: "Portfolios", icon: "portfolio", match: (p) => p.startsWith("/portfolios"), show: () => true },
+    { href: "/analytics", label: "Analytics", icon: "chart", match: (p) => p.startsWith("/analytics"), show: () => true },
+  ] },
+  { group: "Decisions", items: [
+    { href: "/recommendations", label: "Recommendations", icon: "spark", match: (p) => p.startsWith("/recommendations"), show: STAFF },
+    { href: "/proposals", label: "Proposals & Approvals", icon: "check", match: (p) => p.startsWith("/proposals"), show: () => true },
+    { href: "/orders", label: "Orders & Trades", icon: "orders", match: (p) => p.startsWith("/orders"), show: STAFF },
+  ] },
+  { group: "Control", items: [
+    { href: "/rules", label: "Risk & Rules", icon: "shield", match: (p) => p.startsWith("/rules"), show: (r) => r === "fund_manager" || r === "analyst" },
+    { href: "/operations", label: "Operations", icon: "sync", match: (p) => p.startsWith("/operations"), show: STAFF },
+    { href: "/reports", label: "Reports", icon: "file", match: (p) => p.startsWith("/reports"), show: () => true },
+    { href: "/admin", label: "Admin", icon: "users", match: (p) => p.startsWith("/admin"), show: (r) => r === "admin" },
+  ] },
+];
+
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [down, setDown] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [pending, setPending] = useState(0);
   const open = OPEN.includes(path);
 
   useEffect(() => {
@@ -32,6 +56,14 @@ export function Shell({ children }: { children: ReactNode }) {
       });
   }, [open, path, router]);
 
+  useEffect(() => { setMenu(false); }, [path]);
+  useEffect(() => {
+    if (!me || me.role === "client") return;
+    api<{ status: string }[]>("/proposals?status=open")
+      .then((r) => setPending(r.filter((p) => p.status === "submitted" || p.status === "reviewed").length))
+      .catch(() => {});
+  }, [me, path]);
+
   if (open) return <main className="narrow">{children}</main>;
   if (down) return (
     <main className="narrow">
@@ -46,28 +78,47 @@ export function Shell({ children }: { children: ReactNode }) {
     await api("/auth/logout", { method: "POST" }).catch(() => {});
     router.replace("/login");
   }
+  const current = NAV.flatMap((g) => g.items).find((i) => i.match(path));
 
   return (
     <MeContext.Provider value={me}>
-      <header className="top">
-        <Link href="/" className="brand">Fund Manager Platform</Link>
-        <nav>
-          <Link href="/" className={path === "/" ? "on" : ""}>Overview</Link>
-          <Link href="/proposals" className={path.startsWith("/proposals") ? "on" : ""}>Proposals</Link>
-          {me.role !== "client" && <Link href="/orders" className={path === "/orders" ? "on" : ""}>Orders</Link>}
-          {(me.role === "fund_manager" || me.role === "analyst") && <Link href="/rules" className={path === "/rules" ? "on" : ""}>Rules</Link>}
-          {me.role !== "client" && <Link href="/operations" className={path === "/operations" ? "on" : ""}>Operations</Link>}
-          {me.role === "admin" && <Link href="/admin" className={path === "/admin" ? "on" : ""}>Admin</Link>}
-        </nav>
-        <span className="who">
-          {me.name} · {ROLE_LABEL[me.role] ?? me.role}
-          {!me.demo && <Link href="/account/password">Password</Link>}
-          {!me.demo && <button className="link" onClick={logout}>Log out</button>}
-        </span>
-      </header>
-      {me.demo && <div className="banner" style={{ background: "#fff6e5", color: "#a15c00" }}>Demo mode: no sign-in, sample data, everyone acts as the fund manager.</div>}
-      <div className="banner">Recommendation-first. Approved proposals become PAPER orders only; nothing here can place a real order.</div>
-      <main>{children}</main>
+      <div className={`app ${menu ? "menu-open" : ""}`}>
+        <aside className="sidebar" aria-label="Main navigation">
+          <Link href="/" className="brand" style={{ textDecoration: "none" }}><span className="brand-mark">FM</span>Fund Manager</Link>
+          <nav>
+            {NAV.map((g) => {
+              const items = g.items.filter((i) => i.show(me.role));
+              if (!items.length) return null;
+              return (
+                <div key={g.group} style={{ display: "contents" }}>
+                  <div className="nav-label">{g.group}</div>
+                  {items.map((i) => (
+                    <Link key={i.href} href={i.href} className={i.match(path) ? "on" : ""} aria-current={i.match(path) ? "page" : undefined}>
+                      <Icon name={i.icon} />{i.label}
+                      {i.href === "/proposals" && pending > 0 && <span className="count" title="Awaiting approval">{pending}</span>}
+                    </Link>))}
+                </div>);
+            })}
+          </nav>
+          <div className="safety"><b>Paper trading only.</b> Approved proposals become paper orders; nothing here can place a real order.</div>
+          <div className="user">
+            <strong>{me.name}</strong>{ROLE_LABEL[me.role] ?? me.role}
+            {!me.demo && <div style={{ marginTop: 6, display: "flex", gap: 12 }}>
+              <Link href="/account/password">Password</Link>
+              <button className="link" onClick={logout}>Log out</button>
+            </div>}
+          </div>
+        </aside>
+        <div className="scrim" onClick={() => setMenu(false)} />
+        <div className="content">
+          <div className="topbar">
+            <button aria-label="Open menu" onClick={() => setMenu(true)}><Icon name="menu" /></button>
+            <span className="title">{current?.label ?? "Fund Manager"}</span>
+          </div>
+          {me.demo && <div className="banner demo">Demo mode: no sign-in, sample data, everyone acts as the fund manager.</div>}
+          <main>{children}</main>
+        </div>
+      </div>
     </MeContext.Provider>
   );
 }

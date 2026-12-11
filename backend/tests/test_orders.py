@@ -117,3 +117,14 @@ def test_market_hours_enforced(fm, fm2, monkeypatch):
     pid = approved(fm, fm2)
     r = fm2.post(f"/api/proposals/{pid}/send")
     assert [c["name"] for c in r.json()["detail"]["checks"] if not c["ok"]] == ["market hours"]
+
+
+def test_execution_status_follows_paper_orders(fm, fm2):
+    pid = approved(fm, fm2)
+    d = fm.get(f"/api/proposals/{pid}").json()
+    assert d["execution"] is None and d["rationale"] == "Quarterly check"
+    assert d["impact"] is not None  # open proposal: before/after shown
+    fm2.post(f"/api/proposals/{pid}/send")
+    d = fm.get(f"/api/proposals/{pid}").json()
+    assert d["execution"] == "executed" and d["impact"] is None
+    assert all(o["mode"] == "paper" for o in fm.get("/api/orders").json())

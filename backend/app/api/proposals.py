@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +14,9 @@ from app.api.serialize import s
 from app.db import get_db
 from app.domain.tools import ToolError
 from app.models import Order, Portfolio, Proposal, ProposalEvent, ProposalLine, User
+from app.config import get_settings
+from app.domain.impact import LineIn, proposal_impact
+from app.oms import OPEN_STATES
 from app.services import load_state
 from app.toolrun import KIND_LABELS, ToolParams
 
@@ -29,8 +33,58 @@ class ActIn(BaseModel):
     comment: str = Field(default="", max_length=2000)
 
 
+def execution_status(orders: list[Order]) -> str | None:
+    """How the proposal's paper orders stand: None until sent."""
+    if not orders:
+        return None
+    if all(o.status == "FILLED" for o in orders):
+        return "executed"
+    if any(o.filled_qty > 0 for o in orders):
+        return "partially_filled"
+    if any(o.status in OPEN_STATES for o in orders):
+        return "working"
+    if all(o.status == "REJECTED" for o in orders):
+        return "rejected"
+    return "cancelled"  # cancelled or expired without a fill
+
+
+def impact_out(db: Session, p: Proposal, lines: list[ProposalLine]) -> dict | None:
+    """Before/after weights and risks at current prices; None once the proposal is closed."""
+    if p.status not in svc.OPEN:
+        return None
+    port = db.get(Portfolio, p.portfolio_id)
+    st = load_state(db, port)
+    try:
+        im = proposal_impact(
+            st.valuation, st.ledger,
+            [LineIn(ln.symbol, ln.side, ln.qty, ln.ref_price) for ln in lines],
+            max_stock_pct=port.max_stock_pct, cash_floor_pct=port.cash_floor_pct,
+            limit_band_pct=get_settings().limit_band_pct, on=date.today())
+    except Exception:  # noqa: BLE001 - impact is advisory; never block the proposal screen
+        return None
+    return {
+        "lines": [{"symbol": x.symbol, "side": x.side, "qty": x.qty, "price": s(x.price),
+                   "price_basis": x.price_basis, "value": s(x.value), "qty_before": x.qty_before,
+                   "qty_after": x.qty_after, "weight_before": s(x.weight_before),
+                   "weight_after": s(x.weight_after), "target": s(x.target),
+                   "deviation_before": s(x.deviation_before),
+                   "deviation_after": s(x.deviation_after), "drift_pct": s(x.drift_pct),
+                   "short_term_qty": x.short_term_qty, "long_term_qty": x.long_term_qty,
+                   "turns_long_soon_qty": x.turns_long_soon_qty,
+                   "fifo_realised": s(x.fifo_realised)} for x in im.lines],
+        "cash_before": s(im.cash_before), "cash_after": s(im.cash_after),
+        "cash_pct_before": s(im.cash_pct_before), "cash_pct_after": s(im.cash_pct_after),
+        "total_before": s(im.total_before), "total_after": s(im.total_after),
+        "buys": s(im.buys), "sells": s(im.sells), "costs_note": im.costs_note,
+        "risks": [{"level": r.level, "code": r.code, "message": r.message, "symbol": r.symbol}
+                  for r in im.risks],
+        "price_source": st.price_source,
+    }
+
+
 def summary(db: Session, p: Proposal) -> dict:
     lines = list(db.scalars(select(ProposalLine).where(ProposalLine.proposal_id == p.id)))
+    orders = list(db.scalars(select(Order).where(Order.proposal_id == p.id)))
     return {
         "id": p.id, "portfolio_id": p.portfolio_id,
         "portfolio": db.get(Portfolio, p.portfolio_id).name, "kind": p.kind,
@@ -40,6 +94,10 @@ def summary(db: Session, p: Proposal) -> dict:
         "lines": len(lines), "value": s(svc.lines_value(lines)),
         "expected_realised": s(sum((ln.expected_realised for ln in lines), 0)),
         "ready_to_send": svc.ready_to_send(db, p),
+        "execution": execution_status(orders),
+        "rationale": db.scalar(select(ProposalEvent.comment).where(
+            ProposalEvent.proposal_id == p.id, ProposalEvent.action == "created")
+            .order_by(ProposalEvent.id).limit(1)) or "",
     }
 
 
@@ -86,8 +144,8 @@ def detail(prop_id: int, db: Session = Depends(get_db), user: User = Depends(cur
     p = _get(db, user, prop_id)
     svc.expire_if_due(db, p)
     db.commit()
-    lines = db.scalars(select(ProposalLine).where(ProposalLine.proposal_id == p.id)
-                       .order_by(ProposalLine.id))
+    lines = list(db.scalars(select(ProposalLine).where(ProposalLine.proposal_id == p.id)
+                            .order_by(ProposalLine.id)))
     events = db.scalars(select(ProposalEvent).where(ProposalEvent.proposal_id == p.id)
                         .order_by(ProposalEvent.id))
     port = db.get(Portfolio, p.portfolio_id)
@@ -106,6 +164,7 @@ def detail(prop_id: int, db: Session = Depends(get_db), user: User = Depends(cur
                     "comment": e.comment, "at": e.at.isoformat() + "Z"} for e in events],
         "actions": svc.allowed_actions(db, p, user),
         "orders": [o.id for o in orders],
+        "impact": impact_out(db, p, lines),
     }
 
 

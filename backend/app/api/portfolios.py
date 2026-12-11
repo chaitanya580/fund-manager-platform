@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +18,9 @@ from app.domain.money import HUNDRED, ZERO
 from app.domain.tools import ToolError
 from app.models import (BrokerAccount, CashMovement, Portfolio, TargetAllocation, Trade, User,
                         utcnow)
+from app.config import get_settings
+from app.domain.performance import combine, summarise
+from app.performance import points_out, portfolio_points, summary_dict, window_start
 from app.oms import active_halt, paper_fill_count
 from app.proposals import open_breaks
 from app.services import corporate_actions, load_state
@@ -46,14 +49,101 @@ def overview(db: Session = Depends(get_db), user: User = Depends(current_user)):
     aum = sum((st.valuation.total_value for st in states), ZERO)
     unreal = sum((st.valuation.unrealised for st in states), ZERO)
     invested = sum((st.valuation.equity_invested for st in states), ZERO)
+    equity = sum((st.valuation.equity_value for st in states), ZERO)
+    realised = sum((st.valuation.realised for st in states), ZERO)
+    cash = sum((st.valuation.cash.market_value for st in states), ZERO)
     portfolios = [summary_out(st) for st in states]
     return {
         "aum": s(aum), "unrealised": s(unreal), "equity_invested": s(invested),
+        "equity_value": s(equity), "realised": s(realised), "cash": s(cash),
+        "cash_pct": s(cash / aum * HUNDRED if aum else ZERO),
         "unrealised_pct": s(unreal / invested * HUNDRED if invested else ZERO),
         "outside_band": sum(1 for p in portfolios if p["outside_band"]),
         "missing_prices": sum(1 for p in portfolios if p["missing_prices"]),
         "portfolios": portfolios,
+        "holdings": _firm_holdings(states, aum),
     }
+
+
+def _firm_holdings(states, aum) -> list[dict]:
+    """Holdings summed across portfolios; weight is of firm AUM (cash counted)."""
+    agg: dict[str, dict] = {}
+    for st in states:
+        for r in st.valuation.rows:
+            if not r.qty:
+                continue
+            a = agg.setdefault(r.symbol, {"qty": 0, "invested": ZERO, "mv": ZERO,
+                                          "realised": ZERO, "ltp": r.ltp, "portfolios": 0})
+            a["qty"] += r.qty
+            a["invested"] += r.invested
+            a["mv"] += r.market_value
+            a["realised"] += r.realised
+            a["portfolios"] += 1
+    out = []
+    for sym, a in sorted(agg.items()):
+        unreal = a["mv"] - a["invested"]
+        out.append({
+            "symbol": sym, "qty": a["qty"], "invested": s(a["invested"]),
+            "avg_price": s(a["invested"] / a["qty"]), "ltp": s(a["ltp"]),
+            "market_value": s(a["mv"]), "unrealised": s(unreal),
+            "unrealised_pct": s(unreal / a["invested"] * HUNDRED if a["invested"] else ZERO),
+            "realised": s(a["realised"]),
+            "weight": s(a["mv"] / aum * HUNDRED if aum else ZERO), "portfolios": a["portfolios"],
+        })
+    return out
+
+
+@overview_router.get("/activity")
+def activity(limit: int = Query(25, ge=1, le=200), db: Session = Depends(get_db),
+             user: User = Depends(STAFF)):
+    """Recent ledger entries (trades and cash movements) across the user's portfolios."""
+    ids = sorted(accessible_portfolio_ids(db, user))
+    names = {p.id: p.name for p in db.scalars(select(Portfolio).where(Portfolio.id.in_(ids)))}
+    out = [{"type": "trade", "id": t.id, "portfolio_id": t.portfolio_id,
+            "portfolio": names[t.portfolio_id], "on": t.trade_date.isoformat(),
+            "symbol": t.symbol, "side": t.side, "qty": t.qty, "price": s(t.price),
+            "amount": s(t.price * t.qty), "charges": s(t.charges), "source": t.source}
+           for t in db.scalars(select(Trade).where(Trade.portfolio_id.in_(ids))
+                               .order_by(Trade.trade_date.desc(), Trade.id.desc()).limit(limit))]
+    out += [{"type": "cash", "id": m.id, "portfolio_id": m.portfolio_id,
+             "portfolio": names[m.portfolio_id], "on": m.on.isoformat(), "kind": m.kind,
+             "amount": s(m.amount)}
+            for m in db.scalars(select(CashMovement).where(CashMovement.portfolio_id.in_(ids))
+                                .order_by(CashMovement.on.desc(), CashMovement.id.desc())
+                                .limit(limit))]
+    out.sort(key=lambda x: (x["on"], x["type"] == "trade", x["id"]), reverse=True)
+    return out[:limit]
+
+
+@overview_router.get("/performance")
+def firm_performance(days: int | None = Query(365, ge=7, le=3650),
+                     db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Combined value of every portfolio the user can see, day by day (see domain.performance)."""
+    series, sources = [], set()
+    for pid in sorted(accessible_portfolio_ids(db, user)):
+        pts, src = portfolio_points(db, db.get(Portfolio, pid), window_start(days))
+        series.append(pts)
+        sources |= src
+    pts = combine(series)
+    return {"points": points_out(pts), "summary": summary_dict(summarise(pts)),
+            "sources": sorted(sources)}
+
+
+@overview_router.get("/limits")
+def limits(user: User = Depends(current_user)):
+    """Firm-wide order limits from configuration (read-only)."""
+    st = get_settings()
+    return {"per_order_cap": s(st.per_order_cap), "daily_cap": s(st.daily_cap),
+            "limit_band_pct": s(st.limit_band_pct), "broker": st.broker,
+            "order_mode": "paper", "order_types": ["LIMIT"], "products": ["CNC"]}
+
+
+@router.get("/{pid}/performance")
+def performance(pid: int, days: int | None = Query(365, ge=7, le=3650),
+                db: Session = Depends(get_db), user: User = Depends(current_user)):
+    pts, src = portfolio_points(db, get_portfolio(db, user, pid), window_start(days))
+    return {"points": points_out(pts), "summary": summary_dict(summarise(pts)),
+            "sources": sorted(src)}
 
 
 @router.get("/{pid}")
@@ -66,7 +156,8 @@ def detail(pid: int, book: Literal["real", "paper"] = "real", db: Session = Depe
     return {
         **summary_out(st),
         "settings": {"cash_floor_pct": s(p.cash_floor_pct), "cash_target_pct":
-                     s(p.cash_target_pct), "rebalance_band_pp": s(p.rebalance_band_pp)},
+                     s(p.cash_target_pct), "rebalance_band_pp": s(p.rebalance_band_pp),
+                     "max_stock_pct": s(p.max_stock_pct)},
         "target_version": st.target_version,
         "broker_status": acct.status if acct else "none",
         "priced_at": st.priced_at.isoformat() + "Z",

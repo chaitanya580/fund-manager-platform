@@ -1,17 +1,28 @@
 "use client";
 
+import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type Detail, type Row } from "@/lib/api";
-import { pct, pp, rupees, tone } from "@/lib/format";
+import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
+import { api, type Detail, type Perf, type Row } from "@/lib/api";
+import { Allocation, Diverging, SampleNote, ValueChart, type Slice } from "@/lib/charts";
+import { pct, pp, rupees, tone, when } from "@/lib/format";
 import { useMe } from "@/lib/session";
 import { Simulator } from "@/lib/simulator";
+import { Card, DataTable, Empty, Kpi, Loading, PageHeader, PageTabs, RANGES, Seg, type Col, type RangeId } from "@/lib/ui";
+
+type Tab = "holdings" | "performance" | "simulate" | "targets" | "ledger" | "reports";
 
 export default function PortfolioPage() {
+  return <Suspense fallback={<Loading />}><Portfolio /></Suspense>;
+}
+
+function Portfolio() {
   const { id } = useParams<{ id: string }>();
+  const params = useSearchParams();
   const me = useMe();
   const [d, setD] = useState<Detail | null>(null);
   const [book, setBook] = useState<"real" | "paper">("real");
+  const [tab, setTab] = useState<Tab>((params.get("tab") as Tab) || "holdings");
   const [error, setError] = useState("");
   const load = useCallback(() => {
     api<Detail>(`/portfolios/${id}?book=${book}`).then(setD).catch((e) => setError(e.message));
@@ -19,51 +30,83 @@ export default function PortfolioPage() {
   useEffect(load, [load]);
 
   if (error) return <div className="error">{error}</div>;
-  if (!d || !me) return <p className="muted">Loading…</p>;
+  if (!d || !me) return <Loading what="Loading portfolio" />;
   const v = d.valuation;
   const staff = me.role !== "client";
   const simulates = me.role === "fund_manager" || me.role === "analyst";
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "holdings", label: "Holdings" },
+    { id: "performance", label: "Performance" },
+    ...(simulates && book === "real" ? [{ id: "simulate" as Tab, label: "Simulate & propose" }] : []),
+    ...(book === "real" ? [{ id: "targets" as Tab, label: "Targets & limits" }] : []),
+    ...(staff ? [{ id: "ledger" as Tab, label: "Ledger" }] : []),
+    ...(book === "real" ? [{ id: "reports" as Tab, label: "Reports" }] : []),
+  ];
+  const active = tabs.some((x) => x.id === tab) ? tab : "holdings";
 
   return (
     <>
-      <h1>{d.name}</h1>
-      <p className="muted small">
-        Prices: <span className="chip">{d.price_source === "mock" ? "mock (development)" : d.price_source}</span>{" "}
-        as of {new Date(d.priced_at).toLocaleString("en-IN")} · targets v{d.target_version} ·
-        band ±{Number(d.settings.rebalance_band_pp)} pp · cash floor {Number(d.settings.cash_floor_pct)}%
-      </p>
+      <PageHeader crumbs={<Link href="/portfolios">Portfolios</Link>} title={d.name}
+        sub={<>Prices: <span className="chip">{d.price_source === "mock" ? "mock (development)" : d.price_source}</span> as of {when(d.priced_at)} · targets v{d.target_version} · band ±{Number(d.settings.rebalance_band_pp)} pp · cash floor {Number(d.settings.cash_floor_pct)}%</>}
+        actions={<>
+          <Seg label="Book" value={book} onChange={setBook} options={[{ id: "real", label: "Real book" }, { id: "paper", label: `Paper book${d.paper_fills ? ` (${d.paper_fills})` : ""}` }]} />
+          {(me.role === "fund_manager" || me.role === "admin") && <KillSwitch id={id} halted={d.halted} onChange={load} />}
+        </>} />
+      {book === "paper" && <div className="info">Paper book: the real ledger plus simulated paper fills. Paper trades never touch the real ledger.</div>}
       {d.halted && <div className="error">Trading halted (kill switch): {d.halt_reason}. No orders can be sent.</div>}
-      {d.open_breaks > 0 && <div className="error">{d.open_breaks} open reconciliation break(s): new proposals are blocked until resolved.</div>}
+      {d.open_breaks > 0 && <div className="error">{d.open_breaks} open reconciliation break(s): new proposals are blocked until resolved. <Link href="/operations">Operations →</Link></div>}
       {d.price_error && <div className="note">{d.price_error}</div>}
       {v.missing_prices.length > 0 && (
         <div className="note">No live price for {v.missing_prices.join(", ")}: valued at cost, and the simulators are disabled.</div>
       )}
       <BrokerCard id={id} />
-      <div className="row" style={{ alignItems: "center", marginBottom: 8 }}>
-        <div className="tabs" style={{ margin: 0 }}>
-          <button className={book === "real" ? "on" : ""} onClick={() => setBook("real")}>Real book</button>
-          <button className={book === "paper" ? "on" : ""} onClick={() => setBook("paper")}>Paper book{d.paper_fills ? ` (${d.paper_fills} fills)` : ""}</button>
-        </div>
-        {book === "paper" && <span className="small muted">Real ledger plus simulated paper fills. Paper trades never touch the real ledger.</span>}
-        <span style={{ flex: 1 }} />
-        {(me.role === "fund_manager" || me.role === "admin") && <KillSwitch id={id} halted={d.halted} onChange={load} />}
-      </div>
 
       <div className="kpis">
-        <Kpi label="Portfolio value" value={rupees(v.total_value)} />
-        <Kpi label="Invested (equity)" value={rupees(v.equity_invested)} />
-        <Kpi label="Unrealised P&L" value={`${rupees(v.unrealised)} (${pct(v.unrealised_pct, true)})`} cls={tone(v.unrealised)} />
-        <Kpi label="Realised P&L (avg cost)" value={rupees(v.realised)} cls={tone(v.realised)} />
-        <Kpi label="Cash" value={`${rupees(v.cash.market_value)} (${pct(v.cash.weight)})`} />
+        <Kpi label="Portfolio value" value={rupees(v.total_value)} sub="Holdings + cash" />
+        <Kpi label="Invested capital" value={rupees(v.equity_invested)} sub={`Market value ${rupees(v.equity_value)}`} />
+        <Kpi label="Unrealised P&L" value={rupees(v.unrealised)} tone={tone(v.unrealised)} sub={<span className={tone(v.unrealised_pct)}>{pct(v.unrealised_pct, true)} on cost</span>} />
+        <Kpi label="Realised P&L" value={rupees(v.realised)} tone={tone(v.realised)} sub="Average cost basis" />
+        <Kpi label="Cash" value={rupees(v.cash.market_value)} sub={`${pct(v.cash.weight)} · target ${pct(v.cash.target)}`} />
+        <Kpi label="Max deviation" value={d.max_deviation == null ? "—" : `${Number(d.max_deviation).toFixed(2)} pp`} tone={d.outside_band ? "flag" : ""} sub={d.outside_band ? `${d.outside_band} outside ±${Number(v.band_pp)} pp band` : "All within band"} />
+        <Kpi label="Holdings" value={v.rows.filter((r) => r.qty > 0).length} sub={`${v.rows.filter((r) => r.target != null).length} with a target`} />
+        <Kpi label="Single-stock limit" value={d.settings.max_stock_pct ? pct(d.settings.max_stock_pct) : "—"} sub="Used in proposal risk checks" />
       </div>
 
-      <Holdings d={d} staff={staff} id={id} />
-      {simulates && book === "real" && <Simulator id={id} symbols={v.rows.map((r) => r.symbol)} disabled={v.missing_prices.length > 0 || d.open_breaks > 0} />}
-      {d.can_edit && book === "real" && <TargetsEditor d={d} id={id} onSaved={load} />}
-      {d.can_edit && book === "real" && <RecordForms id={id} onSaved={load} />}
-      {staff && <Trades id={id} key={d.total_value + d.target_version} />}
-      {book === "real" && <Reports id={id} />}
+      <PageTabs tabs={tabs} value={active} onChange={setTab} />
+      {active === "holdings" && <>
+        <Holdings d={d} staff={staff} id={id} />
+        <div className="grid cols-2">
+          <Card title="Allocation" meta="Weight of total value · tick = target">
+            <Allocation items={[...v.rows.filter((r) => r.qty > 0 || r.target != null).map((r): Slice => ({ key: r.symbol, label: r.symbol, pct: r.weight, value: r.market_value, target: r.target })),
+              { key: "CASH", label: "Cash", pct: v.cash.weight, value: v.cash.market_value, target: v.cash.target, cash: true }]} />
+          </Card>
+          <Card title="Drift from target" meta={`Weight − target · band ±${Number(v.band_pp).toFixed(2)} pp`}>
+            <Diverging fmt={(x) => pp(x)} items={[...v.rows, v.cash].filter((r) => r.deviation != null).map((r) => ({ key: r.symbol, label: r.symbol === "CASH" ? "Cash" : r.symbol, v: r.deviation! }))} />
+          </Card>
+        </div>
+      </>}
+      {active === "performance" && <PerfTab id={id} />}
+      {active === "simulate" && <Simulator id={id} symbols={v.rows.map((r) => r.symbol)} disabled={v.missing_prices.length > 0 || d.open_breaks > 0} />}
+      {active === "targets" && (d.can_edit ? <TargetsEditor d={d} id={id} onSaved={load} /> : <Card title="Targets"><p className="muted">Only a fund manager can change targets.</p></Card>)}
+      {active === "ledger" && <>
+        {d.can_edit && book === "real" && <RecordForms id={id} onSaved={load} />}
+        <Trades id={id} key={d.total_value + d.target_version} />
+      </>}
+      {active === "reports" && <Reports id={id} />}
     </>
+  );
+}
+
+function PerfTab({ id }: { id: string }) {
+  const [range, setRange] = useState<RangeId>("365");
+  const [p, setP] = useState<Perf | null>(null);
+  useEffect(() => { setP(null); api<Perf>(`/portfolios/${id}/performance?days=${range}`).then(setP).catch(() => setP({ points: [], sources: [], summary: {} as Perf["summary"] })); }, [id, range]);
+  const sm = p?.summary;
+  return (
+    <Card title="Value over time" meta={sm?.twr_pct != null ? <>Time-weighted return <b className={tone(sm.twr_pct)}>{pct(sm.twr_pct, true)}</b> · overall return <b className={tone(sm.overall_return_pct)}>{pct(sm.overall_return_pct, true)}</b> · last day <b className={tone(sm.daily_return_pct)}>{pct(sm.daily_return_pct, true)}</b></> : undefined}
+      actions={<>{p && <SampleNote sources={p.sources} />}<Seg label="Date range" options={RANGES.map((r) => ({ id: r.id, label: r.label }))} value={range} onChange={setRange} /></>}>
+      {!p ? <Loading /> : <ValueChart points={p.points} height={300} />}
+    </Card>
   );
 }
 
@@ -76,10 +119,9 @@ function Reports({ id }: { id: string }) {
     <div className="panel">
       <h2>Reports <span className="muted small">(CSV)</span></h2>
       <div className="row" style={{ alignItems: "center" }}>
-        <a href={`${base}/holdings.csv`}>Holdings &amp; weights</a>
-        <a href={`${base}/trades.csv`}>Trades</a>
-        <span>·</span>
-        <a href={`${base}/capital-gains.csv?fy=${fy}`}>Capital gains (FIFO)</a>
+        <a className="btn secondary" href={`${base}/holdings.csv`}>Holdings &amp; weights</a>
+        <a className="btn secondary" href={`${base}/trades.csv`}>Trades</a>
+        <a className="btn secondary" href={`${base}/capital-gains.csv?fy=${fy}`}>Capital gains (FIFO)</a>
         <select value={fy} onChange={(e) => setFy(e.target.value)} style={{ width: 150 }}>
           {[0, 1, 2, 3].map((k) => <option key={k} value={thisFy - k}>FY {thisFy - k}–{String(thisFy - k + 1).slice(2)}</option>)}
         </select>
@@ -109,12 +151,8 @@ function KillSwitch({ id, halted, onChange }: { id: string; halted: boolean; onC
   }
   return <>
     {error && <span className="error small">{error}</span>}
-    <button className={halted ? "secondary" : "danger"} onClick={toggle}>{halted ? "Resume trading" : "Kill switch: halt"}</button>
+    <button className={halted ? "secondary" : "danger secondary"} onClick={toggle}>{halted ? "Resume trading" : "Kill switch: halt"}</button>
   </>;
-}
-
-function Kpi({ label, value, cls = "" }: { label: string; value: string; cls?: string }) {
-  return <div className="kpi"><div className="label">{label}</div><div className={`value ${cls}`}>{value}</div></div>;
 }
 
 function Bar({ r }: { r: Row }) {
@@ -129,49 +167,51 @@ function Bar({ r }: { r: Row }) {
   );
 }
 
+type HFilter = "all" | "out" | "gain" | "loss";
+
 function Holdings({ d, staff, id }: { d: Detail; staff: boolean; id: string }) {
   const v = d.valuation;
-  const [open, setOpen] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [f, setF] = useState<HFilter>("all");
+  const rows = v.rows.filter((r) => r.symbol.toLowerCase().includes(q.toLowerCase()) && (
+    f === "all" || (f === "out" && r.outside_band) || (f === "gain" && Number(r.unrealised) > 0) || (f === "loss" && Number(r.unrealised) < 0)));
+  const cols: Col<Row>[] = [
+    { key: "sym", label: "Symbol", align: "l", sort: (r) => r.symbol, render: (r) => <span className="sym">{r.symbol}</span> },
+    { key: "qty", label: "Qty", sort: (r) => r.qty, render: (r) => r.qty },
+    { key: "avg", label: "Avg price", sort: (r) => Number(r.avg_price), render: (r) => rupees(r.avg_price) },
+    { key: "ltp", label: "CMP", title: "Current market price (LTP)", sort: (r) => (r.ltp == null ? null : Number(r.ltp)), render: (r) => (r.ltp ? rupees(r.ltp) : <span className="flag">no price</span>) },
+    { key: "inv", label: "Invested", sort: (r) => Number(r.invested), render: (r) => rupees(r.invested) },
+    { key: "mv", label: "Market value", sort: (r) => Number(r.market_value), render: (r) => rupees(r.market_value) },
+    { key: "un", label: "Unrealised P&L", sort: (r) => Number(r.unrealised), td: (r) => tone(r.unrealised), render: (r) => rupees(r.unrealised) },
+    { key: "ret", label: "Return", sort: (r) => Number(r.unrealised_pct), td: (r) => tone(r.unrealised_pct), render: (r) => pct(r.unrealised_pct, true) },
+    { key: "w", label: "Weight", sort: (r) => Number(r.weight), render: (r) => pct(r.weight) },
+    { key: "t", label: "Target", sort: (r) => (r.target == null ? null : Number(r.target)), render: (r) => pct(r.target) },
+    { key: "dev", label: "Deviation", sort: (r) => (r.deviation == null ? null : Number(r.deviation)), td: (r) => (r.outside_band ? "flag" : ""), render: (r) => pp(r.deviation) },
+    { key: "bar", label: "vs target", align: "l", render: (r) => <Bar r={r} /> },
+  ];
   return (
-    <div className="panel">
-      <h2>Holdings and allocation</h2>
-      <table>
-        <thead><tr>
-          <th>Stock</th><th>Qty</th><th>Avg price</th><th>Invested</th><th>LTP</th><th>Market value</th>
-          <th>Unrealised</th><th>%</th><th>Weight</th><th>Target</th><th>Deviation</th><th className="l">vs target</th>
-        </tr></thead>
-        <tbody>
-          {v.rows.map((r) => (
-            <Fragment key={r.symbol}>
-              <tr className={staff && r.qty ? "click" : ""} onClick={() => staff && r.qty && setOpen(open === r.symbol ? null : r.symbol)}>
-                <td>{r.symbol}{staff && r.qty ? <span className="muted small"> {open === r.symbol ? "▾" : "▸"}</span> : null}</td>
-                <td>{r.qty}</td><td>{rupees(r.avg_price)}</td><td>{rupees(r.invested)}</td>
-                <td>{r.ltp ? rupees(r.ltp) : <span className="flag">no price</span>}</td>
-                <td>{rupees(r.market_value)}</td>
-                <td className={tone(r.unrealised)}>{rupees(r.unrealised)}</td>
-                <td className={tone(r.unrealised_pct)}>{pct(r.unrealised_pct, true)}</td>
-                <td>{pct(r.weight)}</td><td>{pct(r.target)}</td>
-                <td className={r.outside_band ? "flag" : ""}>{pp(r.deviation)}</td>
-                <td className="l"><Bar r={r} /></td>
-              </tr>
-              {open === r.symbol && <tr><td colSpan={12} style={{ background: "#fafbfd" }}><Lots id={id} symbol={r.symbol} /></td></tr>}
-            </Fragment>
-          ))}
-          <tr>
-            <td>Cash</td><td /><td /><td /><td /><td>{rupees(v.cash.market_value)}</td><td /><td />
+    <Card title="Holdings" flush meta={`Weights include cash. Bar: fill = weight, tick = target, orange = outside ±${Number(v.band_pp)} pp.${staff ? " Click a row for tax lots." : ""}`}
+      actions={<>
+        <input className="search" placeholder="Search symbol" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search holdings" />
+        <Seg label="Filter" value={f} onChange={setF} options={[{ id: "all", label: "All" }, { id: "out", label: "Outside band" }, { id: "gain", label: "Gainers" }, { id: "loss", label: "Losers" }]} />
+      </>}>
+      <DataTable rows={rows} cols={cols} rowKey={(r) => r.symbol} initial={{ key: "mv", dir: -1 }}
+        expand={staff ? (r) => (r.qty ? <Lots id={id} symbol={r.symbol} /> : <span className="muted">Not held yet: target only.</span>) : undefined}
+        empty={<Empty title="No holdings match" />}
+        footer={<>
+          {f === "all" && !q && <tr>
+            {staff && <td />}<td className="l"><span className="sym">Cash</span></td><td /><td /><td /><td /><td>{rupees(v.cash.market_value)}</td><td /><td />
             <td>{pct(v.cash.weight)}</td><td>{pct(v.cash.target)}</td>
             <td className={v.cash.outside_band ? "flag" : ""}>{pp(v.cash.deviation)}</td>
             <td className="l"><Bar r={v.cash} /></td>
-          </tr>
+          </tr>}
           <tr className="total">
-            <td>Total</td><td /><td /><td>{rupees(v.equity_invested)}</td><td />
+            {staff && <td />}<td className="l">Total</td><td /><td /><td /><td>{rupees(v.equity_invested)}</td>
             <td>{rupees(v.total_value)}</td><td className={tone(v.unrealised)}>{rupees(v.unrealised)}</td>
             <td className={tone(v.unrealised_pct)}>{pct(v.unrealised_pct, true)}</td><td>100.00%</td><td /><td /><td />
           </tr>
-        </tbody>
-      </table>
-      <p className="small muted">Weights include cash. Bars: fill = current weight, black tick = target; orange = outside the ±{Number(v.band_pp)} pp band.</p>
-    </div>
+        </>} />
+    </Card>
   );
 }
 
@@ -188,7 +228,7 @@ function Lots({ id, symbol }: { id: string; symbol: string }) {
   return (
     <div className="grid cols-2">
       <div>
-        <strong>Open lots (FIFO order)</strong>
+        <h3>Open lots (FIFO order)</h3>
         <table>
           <thead><tr><th>Lot</th><th>Bought</th><th>Qty</th><th>Open</th><th>Cost/share</th></tr></thead>
           <tbody>{l.open_lots.map((x) => (
@@ -197,7 +237,7 @@ function Lots({ id, symbol }: { id: string; symbol: string }) {
         </table>
       </div>
       <div>
-        <strong>Average cost vs FIFO</strong>
+        <h3>Average cost vs FIFO</h3>
         <table><tbody>
           <tr><td>Average price</td><td>{rupees(l.avg_price)}</td><td>FIFO average</td><td>{rupees(l.fifo_avg_price)}</td></tr>
           <tr><td>Realised (avg)</td><td className={tone(l.realised_avg)}>{rupees(l.realised_avg)}</td><td>Realised (FIFO)</td><td className={tone(l.realised_fifo)}>{rupees(l.realised_fifo)}</td></tr>
@@ -315,13 +355,13 @@ function Trades({ id }: { id: string }) {
   if (!rows) return null;
   return (
     <div className="panel">
-      <h2>Trade ledger</h2>
-      <table>
-        <thead><tr><th>Date</th><th className="l">Ref</th><th className="l">Stock</th><th className="l">Side</th><th>Qty</th><th>Price</th><th>Charges</th><th className="l">Source</th></tr></thead>
+      <h2>Trade ledger <span className="muted small">({rows.length} trades)</span></h2>
+      {rows.length === 0 ? <Empty title="No trades recorded" /> : <div className="table-wrap"><table>
+        <thead><tr><th className="l">Date</th><th className="l">Ref</th><th className="l">Stock</th><th className="l">Side</th><th>Qty</th><th>Price</th><th>Charges</th><th className="l">Source</th></tr></thead>
         <tbody>{rows.map((t) => (
-          <tr key={t.id}><td>{t.trade_date}</td><td className="l">{t.ref}</td><td className="l">{t.symbol}</td><td className="l">{t.side}</td><td>{t.qty}</td><td>{rupees(t.price)}</td><td>{rupees(t.charges)}</td><td className="l">{t.source}</td></tr>
+          <tr key={t.id}><td className="l">{t.trade_date}</td><td className="l mono">{t.ref}</td><td className="l"><span className="sym">{t.symbol}</span></td><td className="l"><span className={`side ${t.side}`}>{t.side}</span></td><td>{t.qty}</td><td>{rupees(t.price)}</td><td>{rupees(t.charges)}</td><td className="l"><span className="chip">{t.source}</span></td></tr>
         ))}</tbody>
-      </table>
+      </table></div>}
     </div>
   );
 }

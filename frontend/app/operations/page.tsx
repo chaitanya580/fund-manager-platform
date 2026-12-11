@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api, type Summary } from "@/lib/api";
+import { when } from "@/lib/format";
 import { useMe } from "@/lib/session";
+import { Badge, Kpi, PageHeader } from "@/lib/ui";
 
 type Alert = { id: number; portfolio_id: number | null; kind: string; message: string; proposal_id: number | null; created_at: string };
 type Brk = { id: number; portfolio_id: number; kind: string; symbol: string | null; expected: string; actual: string; detail: string;
@@ -12,7 +14,6 @@ type Run = { id: number; portfolio_id: number; started_at: string; status: strin
   trades_skipped: number; breaks: number; message: string };
 type CA = { id: number; symbol: string; kind: string; ex_date: string; ratio_new: number; ratio_old: number; note: string; created_by: string };
 
-const when = (s: string) => new Date(s).toLocaleString("en-IN");
 
 export default function OperationsPage() {
   const me = useMe();
@@ -55,9 +56,13 @@ export default function OperationsPage() {
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-        <h1>Operations</h1>
-        {isFM && <button onClick={syncAll}>Sync with broker now</button>}
+      <PageHeader title="Operations" sub="Broker sync, reconciliation against Zerodha holdings, alerts and corporate actions."
+        actions={isFM && <button onClick={syncAll}>Sync with broker now</button>} />
+      <div className="kpis">
+        <Kpi label="Unacknowledged alerts" value={alerts.length} tone={alerts.length ? "flag" : ""} sub="From rules and sync" />
+        <Kpi label="Open reconciliation breaks" value={breaks.filter((b) => !b.resolved_at).length} tone={breaks.some((b) => !b.resolved_at) ? "neg" : "pos"} sub="Each blocks new proposals" />
+        <Kpi label="Last sync" value={runs[0] ? <Badge status={runs[0].status === "ok" ? "ok" : "failed"} label={runs[0].status} /> : "—"} sub={runs[0] ? `${name(runs[0].portfolio_id)} · ${when(runs[0].started_at)}` : "No syncs yet"} />
+        <Kpi label="Corporate actions" value={actions.length} sub="Splits and bonuses on record" />
       </div>
       {msg && <div className="ok">{msg}</div>}
       {error && <div className="error">{error}</div>}
@@ -83,7 +88,7 @@ export default function OperationsPage() {
             <tbody>{breaks.map((b) => (
               <tr key={b.id}><td className="l">{name(b.portfolio_id)}</td><td className="l">{b.kind}</td><td className="l">{b.symbol ?? "—"}</td>
                 <td>{b.expected}</td><td>{b.actual}</td><td className="l small" style={{ whiteSpace: "normal" }}>{b.detail}
-                  {b.resolved_at && <div className="pos">Resolved by {b.resolved_by}: {b.resolution}</div>}</td>
+                  {b.resolved_at && <div><Badge status="resolved" /> {b.resolved_by}: {b.resolution}</div>}</td>
                 <td>{isFM && !b.resolved_at && <button className="link" onClick={() => {
                   const resolution = window.prompt("How was this explained or fixed?");
                   if (resolution) act(() => api(`/recon/breaks/${b.id}/resolve`, { method: "POST", json: { resolution } }), "Resolved.");
@@ -95,7 +100,7 @@ export default function OperationsPage() {
         {runs.length === 0 ? <p className="muted small">No syncs yet. The scheduler syncs at 09:20 and every 15 minutes while the market is open.</p> : (
           <table><thead><tr><th className="l">When</th><th className="l">Portfolio</th><th className="l">Status</th><th>Trades in</th><th>Skipped</th><th>New breaks</th><th className="l">By</th><th className="l">Message</th></tr></thead>
             <tbody>{runs.map((r) => <tr key={r.id}><td className="l small">{when(r.started_at)}</td><td className="l">{name(r.portfolio_id)}</td>
-              <td className="l"><span className={`chip ${r.status === "ok" ? "good" : "warn"}`}>{r.status}</span></td><td>{r.trades_added}</td><td>{r.trades_skipped}</td><td>{r.breaks}</td>
+              <td className="l"><Badge status={r.status === "ok" ? "ok" : "failed"} label={r.status} /></td><td>{r.trades_added}</td><td>{r.trades_skipped}</td><td>{r.breaks}</td>
               <td className="l small">{r.by}</td><td className="l small" style={{ whiteSpace: "normal" }}>{r.message}</td></tr>)}</tbody></table>)}
       </div>
 

@@ -40,7 +40,9 @@ def summary_out(st: PortfolioState) -> dict:
     return {
         "id": p.id, "name": p.name, "total_value": s(v.total_value),
         "unrealised": s(v.unrealised), "unrealised_pct": s(v.unrealised_pct),
-        "cash_pct": s(v.cash.weight), "max_deviation": s(max(devs) if devs else None),
+        "cash_pct": s(v.cash.weight), "cash": s(v.cash.market_value),
+        "equity_invested": s(v.equity_invested), "equity_value": s(v.equity_value),
+        "realised": s(v.realised), "max_deviation": s(max(devs) if devs else None),
         "outside_band": sum(r.outside_band for r in [*v.rows, v.cash]),
         "missing_prices": v.missing_prices, "price_source": st.price_source,
         "price_error": st.price_error,

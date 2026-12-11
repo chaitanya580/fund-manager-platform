@@ -1,5 +1,6 @@
 "use client";
 
+import { PageHeader } from "@/lib/ui";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Summary } from "@/lib/api";
 import { ROLE_LABEL } from "@/lib/format";
@@ -52,7 +53,7 @@ export default function AdminPage() {
 
   return (
     <>
-      <h1>Admin</h1>
+      <PageHeader title="Admin" sub="Users, roles, portfolio access and the tamper-evident audit log." />
       {msg && <div className={msg.ok ? "ok" : "error"}>{msg.text}</div>}
       <div className="panel">
         <h2>Users</h2>

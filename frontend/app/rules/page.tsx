@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type Summary } from "@/lib/api";
 import { rupees } from "@/lib/format";
 import { useMe } from "@/lib/session";
+import { Badge, Card, Kpi, PageHeader } from "@/lib/ui";
+import type { Detail, Limits } from "@/lib/api";
+import { pct, when } from "@/lib/format";
 
 type Rule = {
   id: number; portfolio_id: number; name: string; type: string; params: Record<string, unknown>;
@@ -78,23 +81,21 @@ export default function RulesPage() {
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-        <div>
-          <h1>Rules</h1>
-          <p className="muted small" style={{ margin: 0 }}>A rule that fires creates an alert and, where it can, a <strong>draft proposal</strong>. It never places an order.</p>
-        </div>
-        <div className="row">
-          <select value={pid ?? ""} onChange={(e) => { setPid(Number(e.target.value)); setOpen(null); }} style={{ width: 220 }}>
+      <PageHeader title="Risk & Rules"
+        sub={<>Limits that every order must pass, and rules that watch the portfolio. A rule that fires creates an alert and, where it can, a <strong>draft proposal</strong>. It never places an order.</>}
+        actions={<>
+          <select className="inline" value={pid ?? ""} onChange={(e) => { setPid(Number(e.target.value)); setOpen(null); }} aria-label="Portfolio">
             {ports.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <button className="secondary" onClick={() => act(() => api(`/portfolios/${pid}/candles/refresh`, { method: "POST" }), "Price history refreshed.")}>Refresh price history</button>
           <button onClick={evaluate}>Evaluate now</button>
-        </div>
-      </div>
+        </>} />
+      {pid != null && <RiskLimits pid={pid} />}
       {msg && <div className="ok">{msg}</div>}
       {error && <div className="error">{error}</div>}
 
       <div className="panel">
+        <h2>Rules <span className="muted small">for this portfolio</span></h2>
         {!rules ? <p className="muted">Loading…</p> : rules.length === 0 ? <p className="muted">No rules yet.</p> : (
           <table>
             <thead><tr><th className="l">Name</th><th className="l">Condition</th><th>Version</th><th className="l">Back-test</th><th className="l">State</th><th /></tr></thead>
@@ -102,7 +103,7 @@ export default function RulesPage() {
               <tr key={r.id} className="click" onClick={() => open?.id === r.id ? setOpen(null) : reopen(r.id)}>
                 <td className="l">{r.name}</td><td className="l small">{describe(r)}</td><td>v{r.version}</td>
                 <td className="l small">{!r.needs_backtest ? <span className="muted">not required</span> : r.signed_off_backtest ? <span className="chip good">signed off #{r.signed_off_backtest}</span> : <span className="chip warn">needs sign-off</span>}</td>
-                <td className="l">{r.enabled ? <span className="chip good">enabled</span> : <span className="chip">disabled</span>}</td>
+                <td className="l">{r.enabled ? <Badge status="ok" label="Enabled" /> : <Badge status="cancelled" label="Disabled" />}</td>
                 <td>
                   {r.enabled
                     ? <button className="link" onClick={(e) => { e.stopPropagation(); act(() => api(`/rules/${r.id}/disable`, { method: "POST" })); }}>Disable</button>
@@ -242,5 +243,40 @@ function FibCalc() {
       {lv && <table style={{ marginTop: 8, maxWidth: 400 }}><tbody>{Object.entries(lv).map(([k, v]) => <tr key={k}><td className="l">{k}</td><td>{rupees(v)}</td></tr>)}</tbody></table>}
       <p className="muted small">Levels are a technical-analysis convention, not a prediction. The swing points are your choice and are recorded with the rule.</p>
     </div>
+  );
+}
+
+type Halt = { id: number; portfolio_id: number | null; portfolio: string; reason: string; by: string; at: string; resumed_at: string | null };
+
+function RiskLimits({ pid }: { pid: number }) {
+  const [lim, setLim] = useState<Limits | null>(null);
+  const [d, setD] = useState<Detail | null>(null);
+  const [halts, setHalts] = useState<Halt[]>([]);
+  useEffect(() => {
+    api<Limits>("/limits").then(setLim).catch(() => {});
+    api<Detail>(`/portfolios/${pid}`).then(setD).catch(() => {});
+    api<Halt[]>("/halts").then((h) => setHalts(h.filter((x) => !x.resumed_at && (x.portfolio_id == null || x.portfolio_id === pid)))).catch(() => {});
+  }, [pid]);
+  if (!lim || !d) return null;
+  return (
+    <>
+      {halts.map((h) => <div key={h.id} className="error">Kill switch active ({h.portfolio}): {h.reason} — {h.by}, {when(h.at)}</div>)}
+      <div className="kpis">
+        <Kpi label="Order mode" value="Paper only" sub={`${lim.order_types.join(", ")} · ${lim.products.join(", ")} · day validity`} />
+        <Kpi label="Per-order cap" value={rupees(lim.per_order_cap)} sub={`Daily cap ${rupees(lim.daily_cap)} per portfolio`} />
+        <Kpi label="Limit-price band" value={`±${Number(lim.limit_band_pct).toFixed(2)}%`} sub="LIMIT price vs LTP at send" />
+        <Kpi label="Kill switch" value={halts.length ? "Halted" : "Trading allowed"} tone={halts.length ? "neg" : "pos"} sub="Orders & Trades page to halt" />
+      </div>
+      <Card title={`Portfolio limits: ${d.name}`} meta="Checked in proposal risks and pre-trade checks. Change on the portfolio's Targets tab.">
+        <div className="list-rows">
+          <div><span>Single-stock limit</span><b>{pct(d.settings.max_stock_pct ?? null)}</b></div>
+          <div><span>Cash floor</span><b>{pct(d.settings.cash_floor_pct)}</b></div>
+          <div><span>Cash target</span><b>{pct(d.settings.cash_target_pct)}</b></div>
+          <div><span>Rebalance band</span><b>±{Number(d.settings.rebalance_band_pp).toFixed(2)} pp</b></div>
+          <div><span>Holdings outside band now</span><b className={d.outside_band ? "flag" : ""}>{d.outside_band}</b></div>
+          <div><span>Open reconciliation breaks</span><b className={d.open_breaks ? "flag" : ""}>{d.open_breaks}</b></div>
+        </div>
+      </Card>
+    </>
   );
 }
