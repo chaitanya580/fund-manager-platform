@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, type Me } from "./api";
+import { api, ApiError, type Me } from "./api";
 import { ROLE_LABEL } from "./format";
 
 const MeContext = createContext<Me | null>(null);
@@ -15,6 +15,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
+  const [down, setDown] = useState(false);
   const open = OPEN.includes(path);
 
   useEffect(() => {
@@ -24,10 +25,21 @@ export function Shell({ children }: { children: ReactNode }) {
         setMe(m);
         if (m.must_change_password && path !== "/account/password") router.replace("/account/password");
       })
-      .catch(() => router.replace("/login"));
+      .catch((e) => {
+        // 401 = not signed in. Anything else (404/502 from the proxy, network) = API not running.
+        if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        else setDown(true);
+      });
   }, [open, path, router]);
 
   if (open) return <main className="narrow">{children}</main>;
+  if (down) return (
+    <main className="narrow">
+      <h1>Server not reachable</h1>
+      <p className="muted">The website loaded, but its backend (the API that holds the data) isn&apos;t answering.
+        It may be starting up (free servers sleep when idle — wait a minute and reload), or it isn&apos;t deployed yet.</p>
+      <button onClick={() => window.location.reload()}>Try again</button>
+    </main>);
   if (!me) return <main className="narrow muted">Loading…</main>;
 
   async function logout() {
@@ -49,10 +61,11 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <span className="who">
           {me.name} · {ROLE_LABEL[me.role] ?? me.role}
-          <Link href="/account/password">Password</Link>
-          <button className="link" onClick={logout}>Log out</button>
+          {!me.demo && <Link href="/account/password">Password</Link>}
+          {!me.demo && <button className="link" onClick={logout}>Log out</button>}
         </span>
       </header>
+      {me.demo && <div className="banner" style={{ background: "#fff6e5", color: "#a15c00" }}>Demo mode: no sign-in, sample data, everyone acts as the fund manager.</div>}
       <div className="banner">Recommendation-first. Approved proposals become PAPER orders only; nothing here can place a real order.</div>
       <main>{children}</main>
     </MeContext.Provider>

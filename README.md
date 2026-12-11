@@ -81,7 +81,9 @@ all tables). Both pass on PostgreSQL 16.
    configuration → Environment variables set `FMP_API_URL` to the Render API address
    (e.g. `https://fmp-api.onrender.com`, no trailing slash), then redeploy.
 
-Both stay on the mock broker and paper orders. Free Render services sleep when idle, so the
+Both stay on the mock broker and paper orders. `render.yaml` turns on **demo mode**
+(`FMP_DEMO_NO_LOGIN=true`): no sign-in, every visitor acts as the sample fund manager. Turn it
+off before the deployment ever holds real client data. Free Render services sleep when idle, so the
 first sign-in after a while can take about a minute.
 
 ## What's built (PRD milestones)

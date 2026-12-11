@@ -16,7 +16,8 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "broker": get_settings().broker, "live_orders": False}
+        s = get_settings()
+        return {"ok": True, "broker": s.broker, "live_orders": False, "demo": s.demo_no_login}
 
     return app
 

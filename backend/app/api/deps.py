@@ -56,7 +56,17 @@ def current_session(request: Request, db: Session = Depends(get_db)):
     return _session(request, db, "active")
 
 
+def demo_user(db: Session) -> User | None:
+    """Demo mode (FMP_DEMO_NO_LOGIN): visitors without a session act as the demo user."""
+    s = get_settings()
+    if not s.demo_no_login:
+        return None
+    return db.scalar(select(User).where(User.email == s.demo_user, User.status == "active"))
+
+
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    if not request.cookies.get(COOKIE) and (demo := demo_user(db)) is not None:
+        return demo
     user, sess = _session(request, db, "active")
     sess.last_seen = utcnow()
     db.commit()

@@ -33,7 +33,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   return body as T;
 }
 
-export type Me = { id: number; email: string; name: string; role: string; must_change_password: boolean };
+export type Me = { id: number; email: string; name: string; role: string; must_change_password: boolean; demo?: boolean };
 
 export type Row = {
   symbol: string; qty: number; avg_price: string; invested: string; ltp: string | null;

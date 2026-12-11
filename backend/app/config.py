@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     daily_cap: Decimal = Decimal("1000000")
     limit_band_pct: Decimal = Decimal("2")  # LIMIT price within ±2% of LTP
     paper_ignore_market_hours: bool = False  # dev only: allow paper orders outside 09:15-15:30
+    # DEMO ONLY: no sign-in; every visitor acts as the seeded fund manager. Never with real data.
+    demo_no_login: bool = False
+    demo_user: str = "fm@example.test"
 
     @field_validator("database_url")
     @classmethod

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, type Me } from "@/lib/api";
 
 type Step = { next: "password" } | { next: "totp" } | { next: "enroll"; secret: string; otpauth_uri: string };
@@ -14,6 +14,11 @@ export default function LoginPage() {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Demo mode needs no sign-in: go straight to the site.
+  useEffect(() => {
+    api<Me>("/auth/me").then((m) => { if (m.demo) router.replace("/"); }).catch(() => {});
+  }, [router]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();

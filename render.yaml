@@ -32,6 +32,10 @@ services:
         value: mock
       - key: FMP_COOKIE_SECURE
         value: "true"
+      # DEMO: no sign-in; every visitor is the sample fund manager. Set to "false" (and use the
+      # passwords from the Logs) before this ever holds real client data.
+      - key: FMP_DEMO_NO_LOGIN
+        value: "true"
       - key: FMP_FRONTEND_ORIGIN    # your Netlify address, e.g. https://your-site.netlify.app
         sync: false
       # Optional: the starting password for fm@example.test (12+ characters). Used only when

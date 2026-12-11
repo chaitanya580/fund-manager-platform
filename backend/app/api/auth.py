@@ -36,8 +36,9 @@ class PasswordIn(BaseModel):
 
 
 def me_out(u: User) -> dict:
+    demo = get_settings().demo_no_login
     return {"id": u.id, "email": u.email, "name": u.name, "role": u.role,
-            "must_change_password": u.must_change_password}
+            "must_change_password": u.must_change_password and not demo, "demo": demo}
 
 
 def _fail(db: Session, user: User | None, email: str, why: str) -> None:

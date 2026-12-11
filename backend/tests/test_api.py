@@ -9,7 +9,7 @@ from tests.conftest import login
 
 def test_health(app):
     assert TestClient(app).get("/api/health").json() == {"ok": True, "broker": "mock",
-                                                         "live_orders": False}
+                                                         "live_orders": False, "demo": False}
 
 
 def test_login_requires_totp_and_blocks_replay(app):
@@ -151,3 +151,16 @@ def test_cash_withdrawal_cannot_overdraw(fm):
     assert fm.post("/api/portfolios/1/cash", json={"kind": "deposit", "amount": "5000",
                                                    "on": "2026-12-01"}).status_code == 201
     assert Decimal(fm.get("/api/portfolios/1").json()["valuation"]["cash"]["market_value"]) == 25000
+
+
+def test_demo_mode_skips_sign_in(app, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.config import get_settings
+    c = TestClient(app)
+    assert c.get("/api/auth/me").status_code == 401
+    monkeypatch.setattr(get_settings(), "demo_no_login", True)
+    me = c.get("/api/auth/me").json()
+    assert (me["email"], me["demo"], me["must_change_password"]) == ("fm@example.test", True, False)
+    assert c.get("/api/portfolios").status_code == 200
+    assert c.post("/api/admin/users", json={}).status_code == 403  # still the fund manager's role
