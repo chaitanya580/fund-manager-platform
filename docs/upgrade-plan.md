@@ -103,7 +103,7 @@ Each statement below is labelled as **[Verified]** (checked in code, a test or v
 - **Transcripts and news:** source and licence (EcoData, a vendor, or company IR sites).
 - **Live trading:** compliance approval, the authorised-signatory list, and a test account for validation.
 
-## 7. Status (11 Dec 2026)
+## 7. Status (12 Dec 2026)
 
 | Phase | Status |
 |---|---|
@@ -112,6 +112,8 @@ Each statement below is labelled as **[Verified]** (checked in code, a test or v
 | 3 Behavioural analytics | Done, tested. Runs on stored data; demo uses labelled sample data |
 | 4 Conference calls and commitments | Done (rule-based extraction plus analyst review). No AI summaries; audio/video stored as links with a pasted transcript |
 | 5 Research, news, valuation, technicals, comparison, report | Done. News and transcripts are entered or uploaded; no external feed |
-| 6 EcoData integration | Not started: needs API documentation, credentials and licensing terms |
-| 7 Zerodha reads and live execution | Not started. Orders remain paper-only (DB constraint) |
-| 8 Hardening, production readiness | Partly: 152 backend tests, build, end-to-end and responsive checks pass. Not deployed |
+| 6 EcoData integration | Connector, import and status built and tested against a fake server. **Not connected**: needs EcoData's API documentation, credentials and licence terms (`docs/ecodata-integration.md`) |
+| 7 Zerodha reads and live execution | Positions/orders/funds reads and guarded live tickets built, tested with mocked HTTP. **Live sending off by default; never run against a real account.** Validation (PRD Gate 2) and compliance sign-off outstanding |
+| 8 Hardening, production readiness | Launch-readiness checklist, start-up guards, security headers; 180 backend tests, build, end-to-end and responsive checks pass. Not deployed (owner's instruction) |
+
+**Still needed from people, not code:** EcoData API access; a Kite Connect app and staging account; a chartered accountant to verify tax rules; SEBI/compliance sign-off; the firm's real order limits.

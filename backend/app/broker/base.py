@@ -35,6 +35,10 @@ class BrokerError(RuntimeError):
     pass
 
 
+class OrderUnknown(BrokerError):
+    """The order request may or may not have reached the exchange (timeout, network error)."""
+
+
 class TokenExpired(BrokerError):
     """Kite answered 403 TokenException: the user must log in again (PRD §9.4)."""
 

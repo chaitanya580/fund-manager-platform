@@ -24,6 +24,7 @@ const PATHS = {
   columns: "M3 4h7v16H3zM14 4h7v16h-7z",
   flag: "M5 21V4M5 4h11l-2 4 2 4H5",
   info: "M12 16v-5M12 8h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18",
+  rocket: "M5 15c-1.5 1.5-2 4-2 6 2 0 4.5-.5 6-2M9 15l-3-3c1.5-4 5-9 13-9 0 8-5 11.5-9 13zM14.5 9.5h.01",
 } as const;
 
 export type IconName = keyof typeof PATHS;

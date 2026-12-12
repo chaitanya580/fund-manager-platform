@@ -1,18 +1,19 @@
 # Handoff: continuing the Fund Manager Platform in a new Claude session
 
-Written 11 Dec 2026. Read this file first, then `README.md` and `docs/upgrade-plan.md`.
+Written 11 Dec 2026, updated 12 Dec 2026. Read this file first, then `README.md` and `docs/upgrade-plan.md`.
 
 ## 1. What is in this repo
 
 | Path | What it is |
 |---|---|
 | `README.md` | How to run, test and deploy; what is built against each PRD milestone; decisions and deviations |
+| `docs/ecodata-integration.md` | What EcoData must provide and how the connector is configured |
 | `docs/upgrade-plan.md` | Management-feedback upgrade: audit, gap analysis, priority matrix, plan, open decisions, **status by phase** |
 | `docs/source/PRD-Architecture.md` / `.pdf` | The original PRD and architecture spec (researched 23 Nov 2026). The Markdown is easier for Claude to read |
 | `docs/source/Study-Guide.pdf` | Study guide for the platform |
 | `docs/source/prompt-original-research.md` | The first research prompt that produced the PRD |
 | `docs/source/prompt-ui-redesign.md` | The UI/UX transformation brief (done, commit `7cc74ef`) |
-| `docs/source/prompt-boss-feedback-upgrade.md` | The "Boss feedback & product upgrade" brief for IWS Finserv (Phases 1–8; 1–5 done) |
+| `docs/source/prompt-boss-feedback-upgrade.md` | The "Boss feedback & product upgrade" brief for IWS Finserv (Phases 1–8; status in `docs/upgrade-plan.md` §7) |
 | `backend/` | FastAPI + SQLAlchemy 2 + Alembic. `app/domain/` holds the pure, tested financial logic |
 | `frontend/` | Next.js 15 / React 19. Shared UI in `lib/ui.tsx`, SVG charts in `lib/charts.tsx` and `lib/research-charts.tsx` |
 | `render.yaml`, `netlify.toml` | Deployment config (Render API + Postgres, Netlify frontend) |
@@ -20,6 +21,7 @@ Written 11 Dec 2026. Read this file first, then `README.md` and `docs/upgrade-pl
 ## 2. Rules the owner set (keep them)
 
 - **No automatic live execution. Never place real trades during development.** Every algorithm outputs a *proposal*, never an order. Orders are paper-only, enforced by a DB CHECK `orders.mode = 'paper'`. A paper-trading action must never execute a live trade.
+- Never turn on `FMP_LIVE_ORDERS_ENABLED` (live Zerodha sending) without the owner's explicit approval, a real-account validation and compliance sign-off.
 - LIMIT and CNC orders only. Maker-checker: approver ≠ creator.
 - Money is `Decimal` / `NUMERIC(20,4)`, never float; the API sends amounts as strings.
 - Don't invent Kite endpoints. Don't claim a real broker connection without actual integration.
@@ -32,12 +34,14 @@ Written 11 Dec 2026. Read this file first, then `README.md` and `docs/upgrade-pl
 - `*.db` files hold secrets and stay out of git (`.gitignore` covers them).
 - **Don't deploy until the owner says so.** The last instruction was "don't deploy it yet, just update GitHub".
 
-## 3. Status (commit `6502579` on `main`)
+## 3. Status
 
-- Backend: 152 tests pass (`cd backend && .venv/bin/python -m pytest -q`). `npx tsc --noEmit` and `next build` clean.
-- Upgrade Phases 1–5 are done (allocation, % trades, tax-aware profit booking, CSV trade import, behavioural analytics, conference-call commitments, research/news/fundamentals/technicals/compare).
-- **Not started:** Phase 6 EcoData adapter (needs API docs, credentials, licensing), Phase 7 Zerodha positions/orders reads and a guarded live-order path behind `FMP_LIVE_ORDERS_ENABLED=false` (needs Kite keys, a test account, compliance sign-off).
-- Phase 8 (hardening/deploy) partly done; the upgrade is **not deployed**. The live demo still runs the earlier UI-redesign build.
+- Backend: 180 tests pass (`cd backend && .venv/bin/python -m pytest -q`). `npx tsc --noEmit` and `next build` clean.
+- All eight upgrade phases have code in place; see `docs/upgrade-plan.md` §7 for the exact state of each.
+- **EcoData (Phase 6):** connector built, **not connected**. It needs EcoData's API documentation, credentials and licence terms (`docs/ecodata-integration.md`).
+- **Zerodha (Phase 7):** reads and guarded live tickets built. **Live sending is off by default (`FMP_LIVE_ORDERS_ENABLED=false`) and has never been run against a real account.**
+- **Phase 8:** the Launch readiness page lists what's left.
+- The upgrade is **not deployed**. The live demo still runs the earlier UI-redesign build.
 
 ## 4. Deployments (demo)
 
@@ -55,7 +59,7 @@ Written 11 Dec 2026. Read this file first, then `README.md` and `docs/upgrade-pl
 
 ## 6. Prompt to start the new session
 
-> I'm continuing the Fund Manager Platform (IWS Finserv, fund launch Jan–Feb 2027) from an earlier Claude session. Read `docs/HANDOFF.md`, `README.md` and `docs/upgrade-plan.md` first, then `docs/source/prompt-boss-feedback-upgrade.md` (the requirements) and `docs/source/PRD-Architecture.md` (the original spec). Follow every rule in HANDOFF section 2. Phases 1–5 are done; set up the backend venv and frontend, run the tests to confirm a clean start, then tell me what you'd do next for Phases 6–8. Don't deploy without asking me.
+> I'm continuing the Fund Manager Platform (IWS Finserv, fund launch Jan–Feb 2027) from an earlier Claude session. Read `docs/HANDOFF.md`, `README.md` and `docs/upgrade-plan.md` first, then `docs/source/prompt-boss-feedback-upgrade.md` (the requirements) and `docs/source/PRD-Architecture.md` (the original spec). Follow every rule in HANDOFF section 2. Phases 1–8 have code in place (EcoData not connected, live Zerodha sending off); set up the backend venv and frontend, run the tests to confirm a clean start, then tell me what you'd do next. Don't deploy without asking me.
 
 ## 7. Local setup in a fresh container
 

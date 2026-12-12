@@ -34,6 +34,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Control", items: [
     { href: "/rules", label: "Risk & Rules", icon: "shield", match: (p) => p.startsWith("/rules"), show: (r) => r === "fund_manager" || r === "analyst" },
     { href: "/operations", label: "Operations", icon: "sync", match: (p) => p.startsWith("/operations"), show: STAFF },
+    { href: "/readiness", label: "Launch readiness", icon: "rocket", match: (p) => p.startsWith("/readiness"), show: (r) => r === "admin" || r === "fund_manager" },
     { href: "/reports", label: "Reports", icon: "file", match: (p) => p.startsWith("/reports"), show: () => true },
     { href: "/admin", label: "Admin", icon: "users", match: (p) => p.startsWith("/admin"), show: (r) => r === "admin" },
   ] },
@@ -46,6 +47,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [down, setDown] = useState(false);
   const [menu, setMenu] = useState(false);
   const [pending, setPending] = useState(0);
+  const [liveOn, setLiveOn] = useState(false);
+  useEffect(() => { api<{ live_orders: boolean }>("/health").then((h) => setLiveOn(!!h.live_orders)).catch(() => {}); }, []);
   const open = OPEN.includes(path);
 
   useEffect(() => {
@@ -106,7 +109,9 @@ export function Shell({ children }: { children: ReactNode }) {
                 </div>);
             })}
           </nav>
-          <div className="safety"><b>Paper trading only.</b> Approved proposals become paper orders; nothing here can place a real order.</div>
+          {liveOn
+            ? <div className="safety"><b>Live sending is ON.</b> Approved proposals can become Zerodha orders after a typed confirmation by an authorised person.</div>
+            : <div className="safety"><b>Paper trading only.</b> Live Zerodha sending is switched off; approved proposals become paper orders.</div>}
           <div className="user">
             <strong>{me.name}</strong>{ROLE_LABEL[me.role] ?? me.role}
             {!me.demo && <div style={{ marginTop: 6, display: "flex", gap: 12 }}>

@@ -6,6 +6,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, type Activity, type Check } from "@/lib/api";
 import { rupees, shortDate, when } from "@/lib/format";
 import { useMe } from "@/lib/session";
+import { LiveTicketsTable } from "@/lib/live";
 import { Badge, Card, DataTable, Empty, Loading, PageHeader, PageTabs, Seg, orderStatus } from "@/lib/ui";
 
 type O = { id: number; portfolio_id: number; portfolio: string; proposal_id: number; mode: string; status: string; symbol: string; side: string;
@@ -13,7 +14,7 @@ type O = { id: number; portfolio_id: number; portfolio: string; proposal_id: num
 type OD = O & { checks: Check[]; events: { status: string; message: string; source: string; at: string }[]; fills: { qty: number; price: string; ltp_at_fill: string; at: string }[] };
 type H = { id: number; portfolio_id: number | null; portfolio: string; reason: string; by: string; at: string; resumed_at: string | null; resumed_by: string | null };
 
-type Tab = "orders" | "ledger" | "halts";
+type Tab = "orders" | "live" | "ledger" | "halts";
 type SF = "all" | "working" | "FILLED" | "PARTIAL" | "closed";
 const WORKING = ["OPEN", "SENT", "PENDING_SEND"];
 
@@ -71,10 +72,12 @@ function Orders() {
       {error && <div className="error">{error}</div>}
       <PageTabs value={tab} onChange={setTab} tabs={[
         { id: "orders", label: "Paper orders", count: rows?.length },
+        ...(me?.role !== "client" ? [{ id: "live" as Tab, label: "Live tickets (Zerodha)" }] : []),
         ...(me?.role !== "client" ? [{ id: "ledger" as Tab, label: "Trade ledger" }] : []),
         { id: "halts", label: "Halt history", count: halts.length },
       ]} />
 
+      {tab === "live" && <LiveTicketsTable />}
       {tab === "orders" && <Card flush title={`${shown.length} order${shown.length === 1 ? "" : "s"}`} meta="Click an order for its status timeline, fills and pre-trade checks"
         actions={<>
           <input className="search" placeholder="Search stock, portfolio, tag" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { LiveTicketsCard } from "@/lib/live";
 import { SaleTaxBlock } from "@/lib/tax";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -53,7 +54,8 @@ export default function ProposalPage() {
 
   if (error && !d) return <div className="error">{error}</div>;
   if (!d || !me) return <Loading what="Loading proposal" />;
-  const canSend = d.ready_to_send && me.role === "fund_manager";
+  const live = d.events.some((e) => e.action === "live_prepared");
+  const canSend = d.ready_to_send && me.role === "fund_manager" && !live;
   const st = proposalStatus(d);
   const stage = ["rejected", "cancelled", "expired"].includes(d.status) ? -1
     : d.status === "draft" ? 0 : ["submitted", "reviewed"].includes(d.status) ? 1 : d.status === "approved" ? 2
@@ -134,6 +136,7 @@ export default function ProposalPage() {
             </div>
           </>}
           {d.status === "submitted" && me.email === d.maker && <p className="small muted">You made this proposal, so another fund manager has to approve it.</p>}
+          {live && d.orders.length === 0 && <p className="small">Live order tickets were prepared for this proposal (below); cancel them to send paper orders instead.</p>}
           {canSend && d.orders.length === 0 && <>
             <p>Approved. Sending runs the pre-trade checks on fresh prices; if any check fails, nothing is sent.</p>
             <button disabled={busy} onClick={send}>Send as PAPER orders</button>
@@ -150,11 +153,12 @@ export default function ProposalPage() {
         </Card>
         <Card title="Audit history" meta="Every action, by whom and when">
           <ul className="timeline">{d.events.map((e, i) => (
-            <li key={i}><b style={{ textTransform: "capitalize" }}>{e.action}</b> by {e.actor} <span className="muted small">({e.role})</span>
+            <li key={i}><b style={{ textTransform: "capitalize" }}>{e.action === "live_prepared" ? "Live tickets prepared" : e.action.replace(/_/g, " ")}</b> by {e.actor} <span className="muted small">({e.role})</span>
               <div className="when">{when(e.at)}</div>
               {e.comment && <div className="quote">“{e.comment}”</div>}</li>))}</ul>
         </Card>
       </div>
+      <LiveTicketsCard proposalId={d.id} readyToSend={d.ready_to_send} paperSent={d.orders.length > 0} role={me.role} onChange={load} />
     </>
   );
 }

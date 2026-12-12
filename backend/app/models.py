@@ -382,6 +382,58 @@ class OrderEvent(Base):
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class LiveOrder(Base):
+    """A live Zerodha order ticket (Phase 7), kept apart from the paper-only `orders` table.
+
+    PREPARED from an approved proposal line -> confirmed by an authorised person with a typed
+    phrase -> SENDING (row committed before the request) -> SENT / UNKNOWN / REJECTED -> broker
+    states (OPEN, COMPLETE, CANCELLED, REJECTED). Sending is refused unless
+    FMP_LIVE_ORDERS_ENABLED is on (it is off by default)."""
+
+    __tablename__ = "live_orders"
+    __table_args__ = (
+        CheckConstraint("order_type = 'LIMIT'", name="live_orders_limit_only"),
+        CheckConstraint("product = 'CNC'", name="live_orders_cnc_only"),
+        CheckConstraint("validity = 'DAY'", name="live_orders_day_only"),
+        CheckConstraint("qty > 0", name="live_orders_qty_positive"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    portfolio_id: Mapped[int] = mapped_column(ForeignKey("portfolios.id"), index=True)
+    proposal_id: Mapped[int] = mapped_column(ForeignKey("proposals.id"), index=True)
+    proposal_line_id: Mapped[int] = mapped_column(ForeignKey("proposal_lines.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(80), unique=True)
+    tag: Mapped[str] = mapped_column(String(20), unique=True)
+    broker_order_id: Mapped[str | None] = mapped_column(String(40), unique=True)
+    status: Mapped[str] = mapped_column(String(20))
+    symbol: Mapped[str] = mapped_column(String(40))
+    exchange: Mapped[str] = mapped_column(String(10))
+    side: Mapped[str] = mapped_column(String(4))
+    qty: Mapped[int] = mapped_column(Integer)
+    filled_qty: Mapped[int] = mapped_column(Integer, default=0)
+    order_type: Mapped[str] = mapped_column(String(10), default="LIMIT")
+    product: Mapped[str] = mapped_column(String(10), default="CNC")
+    validity: Mapped[str] = mapped_column(String(10), default="DAY")
+    limit_price: Mapped[Decimal] = mapped_column(Money)
+    avg_fill_price: Mapped[Decimal | None] = mapped_column(Money)
+    checks: Mapped[Any] = mapped_column(JSON, nullable=True)
+    status_message: Mapped[str] = mapped_column(Text, default="")
+    prepared_by: Mapped[str] = mapped_column(String(100))
+    prepared_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    confirmed_by: Mapped[str | None] = mapped_column(String(100))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class LiveOrderEvent(Base):
+    __tablename__ = "live_order_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    live_order_id: Mapped[int] = mapped_column(ForeignKey("live_orders.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    message: Mapped[str] = mapped_column(Text, default="")
+    actor: Mapped[str] = mapped_column(String(100))
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class PaperFill(Base):
     __tablename__ = "paper_fills"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

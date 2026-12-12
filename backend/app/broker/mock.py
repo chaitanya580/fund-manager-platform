@@ -28,6 +28,17 @@ class MockBroker:
     def trades(self) -> list[dict]:
         return []
 
+    def positions(self) -> list[dict]:
+        return []
+
+    def orders(self) -> list[dict]:
+        return []
+
+    def margins(self) -> dict | None:
+        return None  # no funds data without a real account
+
+    # Deliberately no place_order: the mock can never pretend to send a live order.
+
     def daily_candles(self, symbol: str, start, end, exchange: str = "NSE"):
         """A repeatable random walk ending at today's mock price: sample data for back-tests in
         development only. Clearly labelled 'sample' wherever stored."""

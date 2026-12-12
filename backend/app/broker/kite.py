@@ -9,7 +9,14 @@ Requests carry "X-Kite-Version: 3" and "Authorization: token api_key:access_toke
   GET       /trades                       (today's executed trades)
   GET       /instruments/:exchange        (instrument master CSV, for instrument tokens)
   GET       /instruments/historical/:instrument_token/day?from=&to=   (3 requests/second)
-No order endpoint is implemented: orders are paper-only until the PRD's Gate 3.
+  GET       /portfolio/positions          (net and day positions)
+  GET       /orders                       (today's orders, with our tag)
+  GET       /user/margins                 (funds; equity.net = available margin)
+  POST      /orders/regular               (place_order: LIMIT, CNC, DAY only; see app/live.py)
+Routes and field names were checked against PRD §4 and Zerodha's official pykiteconnect client
+and kiteconnect-mocks sample responses (Dec 2026). They have NOT been exercised against a real
+account. place_order is only reachable through app/live.py, which refuses unless
+FMP_LIVE_ORDERS_ENABLED is on and an authorised person has confirmed the ticket.
 """
 
 from __future__ import annotations
@@ -26,7 +33,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from app.broker.base import BrokerError, BrokerHolding, TokenExpired
+from app.broker.base import BrokerError, BrokerHolding, OrderUnknown, TokenExpired
 
 API = "https://api.kite.trade"
 LOGIN = "https://kite.zerodha.com/connect/login"
@@ -138,6 +145,67 @@ class KiteBroker:
              "time": t.get("fill_timestamp") or t.get("exchange_timestamp")}
             for t in self._get("/trades")
         ]
+
+    def _post(self, path: str, data: dict):
+        try:
+            resp = self._c.post(path, data=data, headers=self._h)
+        except httpx.HTTPError as e:
+            # A timeout after sending is ambiguous: the order may exist. Callers must look it up
+            # by tag before any retry (PRD §9.3).
+            raise OrderUnknown(f"Kite did not answer: {type(e).__name__}") from e
+        if resp.status_code in (502, 503, 504):
+            raise OrderUnknown(f"Kite {resp.status_code}: order state unknown")
+        return _unwrap(resp)
+
+    def positions(self) -> list[dict]:
+        data = self._get("/portfolio/positions")
+        out = []
+        for bucket in ("net", "day"):
+            for p in data.get(bucket, []):
+                out.append({
+                    "bucket": bucket, "symbol": p["tradingsymbol"], "exchange": p["exchange"],
+                    "product": p.get("product", ""), "quantity": int(p.get("quantity", 0)),
+                    "overnight_quantity": int(p.get("overnight_quantity", 0)),
+                    "average_price": Decimal(str(p.get("average_price", 0))),
+                    "last_price": Decimal(str(p.get("last_price", 0))),
+                    "pnl": Decimal(str(p.get("pnl", 0))),
+                    "realised": Decimal(str(p.get("realised", 0))),
+                    "unrealised": Decimal(str(p.get("unrealised", 0)))})
+        return out
+
+    def orders(self) -> list[dict]:
+        return [{
+            "order_id": str(o["order_id"]), "status": o.get("status", ""),
+            "status_message": o.get("status_message") or "", "tag": o.get("tag") or "",
+            "symbol": o["tradingsymbol"], "exchange": o["exchange"],
+            "side": o["transaction_type"], "order_type": o.get("order_type", ""),
+            "product": o.get("product", ""), "variety": o.get("variety", ""),
+            "quantity": int(o.get("quantity", 0)), "filled_quantity": int(o.get("filled_quantity", 0)),
+            "pending_quantity": int(o.get("pending_quantity", 0)),
+            "price": Decimal(str(o.get("price") or 0)),
+            "average_price": Decimal(str(o.get("average_price") or 0)),
+            "time": o.get("order_timestamp")} for o in self._get("/orders")]
+
+    def margins(self) -> dict:
+        eq = self._get("/user/margins").get("equity", {})
+        av = eq.get("available", {})
+        return {"net": Decimal(str(eq.get("net", 0))),
+                "cash": Decimal(str(av.get("cash", 0))),
+                "live_balance": Decimal(str(av.get("live_balance", 0))),
+                "collateral": Decimal(str(av.get("collateral", 0)))}
+
+    def place_order(self, *, symbol: str, exchange: str, side: str, qty: int, price: Decimal,
+                    tag: str) -> str:
+        """Regular LIMIT / CNC / DAY order. Returns Kite's order_id. A successful response means
+        Kite accepted the request, NOT that the order executed [Verified, PRD §4]."""
+        if side not in ("BUY", "SELL") or qty <= 0 or price <= 0 or not tag.isalnum() \
+                or len(tag) > 20:
+            raise BrokerError("invalid order")
+        data = self._post("/orders/regular", {
+            "tradingsymbol": symbol, "exchange": exchange, "transaction_type": side,
+            "order_type": "LIMIT", "quantity": qty, "product": "CNC", "price": str(price),
+            "validity": "DAY", "tag": tag})
+        return str(data["order_id"])
 
     def _token(self, symbol: str, exchange: str) -> int:
         key = (exchange, symbol)

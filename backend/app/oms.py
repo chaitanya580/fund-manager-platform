@@ -20,7 +20,7 @@ from app import proposals as props
 from app.clock import IST, market_open, next_close, session_day, to_utc_naive
 from app.config import get_settings
 from app.domain.money import HUNDRED, ZERO
-from app.models import (Order, OrderEvent, PaperFill, Portfolio, Proposal, ProposalLine,
+from app.models import (LiveOrder, Order, OrderEvent, PaperFill, Portfolio, Proposal, ProposalLine,
                         TradingHalt, User, utcnow)
 from app.services import load_state
 from app.toolrun import trend_and_volume
@@ -138,6 +138,9 @@ def send_proposal(db: Session, prop: Proposal, user: User) -> list[Order]:
         return existing
     if user.role != "fund_manager":
         raise HTTPException(403, "Only a fund manager can send orders")
+    if db.scalar(select(LiveOrder.id).where(LiveOrder.proposal_id == prop.id,
+                                            LiveOrder.status != "CANCELLED").limit(1)):
+        raise HTTPException(409, "Live order tickets exist for this proposal; cancel them first")
     props.expire_if_due(db, prop)
     if not props.ready_to_send(db, prop):
         raise HTTPException(409, f"Proposal is {prop.status}"

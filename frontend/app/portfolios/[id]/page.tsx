@@ -10,9 +10,10 @@ import { useMe } from "@/lib/session";
 import { Simulator, type Preset } from "@/lib/simulator";
 import { TaxTab } from "@/lib/tax";
 import { TaxRules } from "@/lib/tax-rules";
+import { BrokerPanel } from "@/lib/live";
 import { Card, DataTable, Empty, Kpi, Loading, PageHeader, PageTabs, RANGES, Seg, type Col, type RangeId } from "@/lib/ui";
 
-type Tab = "holdings" | "performance" | "simulate" | "tax" | "targets" | "ledger" | "reports";
+type Tab = "holdings" | "performance" | "simulate" | "tax" | "targets" | "ledger" | "broker" | "reports";
 
 export default function PortfolioPage() {
   return <Suspense fallback={<Loading />}><Portfolio /></Suspense>;
@@ -44,6 +45,7 @@ function Portfolio() {
     ...(staff && book === "real" ? [{ id: "tax" as Tab, label: "Tax" }] : []),
     ...(book === "real" ? [{ id: "targets" as Tab, label: "Targets & limits" }] : []),
     ...(staff ? [{ id: "ledger" as Tab, label: "Ledger" }] : []),
+    ...(staff && book === "real" ? [{ id: "broker" as Tab, label: "Broker" }] : []),
     ...(book === "real" ? [{ id: "reports" as Tab, label: "Reports" }] : []),
   ];
   const active = tabs.some((x) => x.id === tab) ? tab : "holdings";
@@ -100,6 +102,7 @@ function Portfolio() {
         {d.can_edit && book === "real" && <><RecordForms id={id} onSaved={load} /><ImportTrades id={id} onSaved={load} /></>}
         <Trades id={id} key={d.total_value + d.target_version} />
       </>}
+      {active === "broker" && <BrokerPanel pid={Number(id)} role={me.role} />}
       {active === "reports" && <Reports id={id} />}
     </>
   );

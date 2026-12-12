@@ -87,6 +87,8 @@ const S: Record<string, [string, Tone, IconName]> = {
   REJECTED: ["Rejected", "bad", "x"], CANCELLED: ["Cancelled", "neutral", "x"], EXPIRED: ["Expired", "neutral", "clock"],
   ok: ["OK", "good", "ok"], error: ["Error", "bad", "alert"], failed: ["Failed", "bad", "alert"],
   open: ["Open", "warn", "alert"], resolved: ["Resolved", "good", "ok"],
+  PREPARED: ["Prepared · awaiting confirmation", "warn", "clock"], SENDING: ["Sending", "info", "clock"],
+  UNKNOWN: ["Unknown · check Kite", "bad", "alert"], COMPLETE: ["Executed", "good", "ok"], BLOCKED: ["Blocked", "bad", "x"],
 };
 
 export function Badge({ status, label }: { status: string; label?: string }) {

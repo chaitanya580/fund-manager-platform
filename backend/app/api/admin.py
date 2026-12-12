@@ -139,3 +139,11 @@ def audit_log(limit: int = 200, db: Session = Depends(get_db), _: User = Depends
 @router.get("/audit/verify")
 def audit_verify(db: Session = Depends(get_db), _: User = Depends(ADMIN)):
     return audit.verify_chain(db)
+
+
+@router.get("/readiness")
+def readiness(db: Session = Depends(get_db),
+              _: User = Depends(require_roles("admin", "fund_manager"))):
+    """Launch-readiness checklist computed from the running configuration and data."""
+    from app.readiness import checklist
+    return checklist(db)

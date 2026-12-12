@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { DataSourcesPanel } from "@/lib/readiness";
 import { useMe } from "@/lib/session";
 import { Card, DataTable, Empty, Loading, PageHeader, type Col } from "@/lib/ui";
 
@@ -53,6 +54,7 @@ export default function ResearchPage() {
         <AddCompany />
         <Upload onDone={load} />
       </div>
+      <DataSourcesPanel canImport />
     </>
   );
 }

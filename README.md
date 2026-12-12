@@ -5,9 +5,13 @@
 Recommendation-first portfolio platform for an Indian investment manager, on Zerodha Kite Connect.
 Built from the PRD & Architecture spec of 23 Nov 2026.
 
-**No live orders.** Simulators and rules produce *proposals*. An approved proposal can only become
-**paper** orders: the `orders` table has a database CHECK (`mode = 'paper'`) and there is no code
-path to Kite's order endpoints. Going live needs a separate, reviewed change (PRD M13).
+**No live orders by default.** Simulators and rules produce *proposals*. An approved proposal becomes
+**paper** orders (the `orders` table has a database CHECK `mode = 'paper'`). A guarded live path
+exists (`app/live.py`, separate `live_orders` table), but it refuses to send unless
+`FMP_LIVE_ORDERS_ENABLED=true`, which is **off by default**. The server won't start with it on unless
+the broker is Zerodha, demo mode is off, and named confirmers are configured. It has **not** been
+exercised against a real Zerodha account and must not be enabled before that validation and
+compliance sign-off.
 
 ## Run it
 
@@ -64,7 +68,7 @@ file, then `alembic upgrade head`. `alembic check` fails if models and migration
 ### Tests
 
 ```bash
-cd backend && .venv/bin/python -m pytest          # 152 tests, SQLite
+cd backend && .venv/bin/python -m pytest          # 180 tests, SQLite
 FMP_TEST_DATABASE_URL=postgresql+psycopg://...@host/fmp_test .venv/bin/python -m pytest
 ```
 
@@ -104,7 +108,7 @@ first sign-in after a while can take about a minute.
 | M10 Paper OMS | Done: all-or-nothing pre-trade checks (kill switch, hours, price drift ±2%, caps, cash floor, concentration, quantity), idempotent sends, LIMIT/CNC, match engine, kill switch; paper fills kept out of the real ledger ("paper book" view) |
 | M11 Reconciliation | Done for quantity and average price (₹0.05 tolerance). Cash not reconciled yet (needs `/user/margins`) |
 | M12 Reports & alerts | Done: CSV holdings, trades and FIFO capital gains by financial year; in-app alerts. Email/WhatsApp alerts not built |
-| M13 Live orders | Deliberately not built |
+| M13 Live orders | Built behind `FMP_LIVE_ORDERS_ENABLED` (default off); **not validated on a real account**. See "Phases 6-8" below |
 
 ## Interface (UI/UX redesign)
 
@@ -151,7 +155,28 @@ The plan, feature inventory, gap analysis and priority matrix are in `docs/upgra
 - Endpoints: `/api/companies[/{symbol}]`, `/prices`, `/behaviour`, `/technicals`, `/fundamentals`, `/events`, `/news`, `/transcripts`, `/report.md`, `/api/compare`, `/api/portfolios/{id}/behaviour`, `/api/commitments`, and `/api/research/upload` (CSV for financials, events, news and segments; dry run first).
 - **Data:** nothing is fetched from the web. Research data comes from manual entry, CSV upload, or (later) EcoData. Every row has a `source`. The demo symbols STOCKA–C come with **fictional sample research** (`app/sample_research.py`, source `sample`, names ending "(sample)"), and every screen labels it.
 
-Not done yet (Phases 6–8): the EcoData adapter (no API documentation or credentials yet), Zerodha positions/orders reads, and any live order path. Orders remain paper-only.
+## Phases 6-8: EcoData, Zerodha, launch readiness
+
+**EcoData (Phase 6), built but not connected.** `app/ecodata.py` is a configurable client with no assumed EcoData endpoints. `POST /api/data-sources/ecodata/import` validates records like the CSV upload, saves all or none, and labels them `ecodata`. `GET /api/data-sources` reports the status. Connecting needs EcoData's API documentation, a key and licence terms: see [`docs/ecodata-integration.md`](docs/ecodata-integration.md).
+
+**Zerodha (Phase 7), built and tested with mocked HTTP; never run on a real account.**
+- Reads: `GET /api/portfolios/{id}/broker/positions|orders|margins`. Each response carries its source and the time it was read; under the mock broker they are empty and say so. Shown on the portfolio **Broker** tab.
+- Live order tickets (`app/live.py`):
+  1. A fund manager prepares one LIMIT/CNC/DAY ticket per line of an approved proposal. The proposal must not already have been sent as paper orders; paper and live exclude each other.
+  2. A *different* person listed in `FMP_LIVE_AUTHORISED_USERS` confirms by typing the exact order phrase (e.g. `SELL 7 STOCKA AT 1320.00`).
+  3. With `FMP_LIVE_ORDERS_ENABLED` off (default), confirmation is refused, recorded and audited; nothing is sent.
+  4. When on, fresh pre-trade checks run (kill switch, hours, drift, caps, quantity, cash floor, Kite funds for buys). The ticket is committed as SENDING before `POST /orders/regular`, and Kite's order id is recorded.
+- A timeout or 502/503/504 is **UNKNOWN**. The order is never re-sent; refresh (`GET /orders`) looks it up by tag.
+- Kite routes and field names were checked against PRD §4 and Zerodha's official `pykiteconnect` client and `kiteconnect-mocks` samples.
+- Tickets are shown on the proposal page and under Orders → Live tickets.
+
+**Launch readiness (Phase 8).** `GET /api/admin/readiness` and the **Launch readiness** page compute a checklist from the running system:
+- demo mode, secure cookies, encryption key, audit-chain integrity, database;
+- Kite configuration, real-account validation (sign-off), live switch, SEBI/compliance (sign-off);
+- order limits, reconciliation breaks, sync freshness;
+- CA-verified tax rules, EcoData connection, leftover sample data.
+
+The demo deployment is, correctly, "Not ready". Every response also carries security headers: `nosniff`, `DENY` framing, `no-referrer`, `no-store`, and HSTS behind HTTPS.
 
 ## Decisions and deviations
 
